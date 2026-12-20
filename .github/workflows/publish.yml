@@ -1,6 +1,10 @@
 name: publish
+
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["generate.py", ".github/workflows/publish.yml"]
 
 permissions:
   contents: read
@@ -12,20 +16,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install fpdf2
+      - run: pip install fpdf2 pillow
       - run: python generate.py
+      - name: Fail if portal index missing
+        run: test -s output/index.html
+      - name: Fail if no PDFs produced
+        run: test -n "$(ls -A output/*.pdf)"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: output
+
+  deploy:
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
       - id: deploy
         uses: actions/deploy-pages@v4
