@@ -1,1 +1,44 @@
+name: add-applicant
 
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: "Full name as on passport"
+        required: true
+      city:
+        description: "City / province"
+        required: true
+      age:
+        description: "Age"
+        required: true
+      dob:
+        description: "Date of birth, e.g. 08 June 1997"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  add:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install fpdf2 pillow
+      - name: Append applicant
+        env:
+          N: ${{ inputs.name }}
+          C: ${{ inputs.city }}
+          A: ${{ inputs.age }}
+          D: ${{ inputs.dob }}
+        run: python generate.py --add "$N" --city "$C" --age "$A" --dob "$D"
+      - name: Commit data
+        run: |
+          git config user.name "portal-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add applicants.json
+          git commit -m "add applicant: ${{ inputs.name }}"
+          git push
