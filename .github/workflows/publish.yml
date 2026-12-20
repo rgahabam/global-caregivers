@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["generate.py", ".github/workflows/publish.yml"]
+    paths: ["applicants.json", "generate.py", ".github/workflows/publish.yml"]
 
 permissions:
   contents: read
@@ -25,10 +25,8 @@ jobs:
           python-version: "3.12"
       - run: pip install fpdf2 pillow
       - run: python generate.py
-      - name: Fail if portal index missing
-        run: test -s output/index.html
-      - name: Fail if no PDFs produced
-        run: test -n "$(ls -A output/*.pdf)"
+      - run: test -s output/index.html
+      - run: test -n "$(ls -A output/*/*.pdf)"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: output
