@@ -6,6 +6,12 @@ on:
       name:
         description: "Full name as on passport"
         required: true
+      passport:
+        description: "Passport number, e.g. P1234567A"
+        required: true
+      address:
+        description: "Current address, as on the passport"
+        required: true
       city:
         description: "City / province"
         required: true
@@ -31,10 +37,19 @@ jobs:
       - name: Append applicant
         env:
           N: ${{ inputs.name }}
+          P: ${{ inputs.passport }}
+          A1: ${{ inputs.address }}
           C: ${{ inputs.city }}
           A: ${{ inputs.age }}
           D: ${{ inputs.dob }}
-        run: python generate.py --add "$N" --city "$C" --age "$A" --dob "$D"
+        run: python generate.py --add "$N" --passport "$P" --address "$A1" --city "$C" --age "$A" --dob "$D"
+      - name: Show link
+        run: |
+          OWNER="${GITHUB_REPOSITORY%%/*}"
+          NAME="${GITHUB_REPOSITORY##*/}"
+          FOLDER=$(python -c "import json;print(json.load(open('applicants.json'))[-1]['token'])")
+          SLUG=$(python -c "import json,re;n=json.load(open('applicants.json'))[-1]['name'];print(re.sub(r'[^A-Za-z0-9]+','_',n).strip('_'))")
+          echo "### Send this: https://$OWNER.github.io/$NAME/$SLUG-$FOLDER/" >> "$GITHUB_STEP_SUMMARY"
       - name: Commit data
         run: |
           git config user.name "portal-bot"
