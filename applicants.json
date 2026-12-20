@@ -1,9 +1,12 @@
 [
   {
     "name": "Maria Santos",
+    "passport": "P4837291B",
+    "address": "12-A Sanson Road, Lahug, Cebu City 6000",
     "city": "Cebu City",
     "age": 32,
     "dob": "14 March 1994",
-    "stage": 2
+    "stage": 1,
+    "token": "7k2fn"
   }
 ]
