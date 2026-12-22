@@ -44,7 +44,7 @@ FAMILY = "DocFont" if FONT_PATH else "Helvetica"
 
 AGENCY = "Global Caregivers Inc."
 EMPLOYER = "Northern Pines Care Home Inc."
-LICENSE = "DMW-124-LB-0724"
+LICENSE = "DMW-124-LB-07242026-R"
 ADDRESS = "Suite 205, Legaspi Tower, 1000 Roxas Blvd., Manila"
 TEL = "(02) 8123-4567"
 
