@@ -1219,3 +1219,6 @@ def main() -> None:
 
     # Public surface: rebuilt every run, same window as the page list.
     write_home(
+    first_argument,
+    second_argument
+)   # <- this is what's missing
