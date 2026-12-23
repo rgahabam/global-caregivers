@@ -393,7 +393,6 @@ class Doc(FPDF):
         self.set_font(FAMILY, "", 9)
         self.cell(0, 5, title, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
-
 # ---------------------------------------------------------------- documents
 
 def create_job_offer(v: dict, day: date, start_text: str) -> None:
@@ -1054,8 +1053,15 @@ tr.open td { color:#9aa6c0; font-style:italic; }
     (OUT_DIR / "applicants.html").write_text(html, encoding="utf-8")
 
 
-def create_roster(apps: list[dict]) -> None:
+def create_roster(apps: list[dict], simple: bool = False) -> None:
+    """Public roster PDF. Two side-by-side blocks so 46 lines fit one page.
+
+    Widths total 150 mm against 170 mm of usable width, so no cell can run
+    past the right margin. `simple` draws one plain column instead, used as a
+    fallback if the table layout is ever rejected.
+    """
     win = roster(apps)
+    OUT_DIR.mkdir(exist_ok=True)
     pdf = Doc("Public Roster")
     pdf.ref = "ROSTER"
     pdf.add_page()
@@ -1063,24 +1069,41 @@ def create_roster(apps: list[dict]) -> None:
     pdf.sub(f"{len(win)} of {ROSTER_MAX} lines in use - {SLOTS_TOTAL} slots in the pool - "
             f"updated {datetime.now():%d %B %Y %H:%M}")
 
-    half = ROSTER_MAX // 2
-    widths = (9, 44, 8, 19)
-    gap = 10
-
-    def head_row() -> None:
-        pdf.set_font(FAMILY, "B", 7.5)
-        pdf.set_fill_color(*NAVY[:3])
-        pdf.set_text_color(255, 255, 255)
-        for block in range(2):
-            for w, label, align in zip(widths, ("NO.", "NAME", "AGE", "CITY"),
-                                       ("C", "L", "C", "L")):
-                pdf.cell(w, 6.5, label, border=1, fill=True, align=align)
-            if block == 0:
-                pdf.cell(gap, 6.5, "", border=0)
-        pdf.ln()
+    def footer_line() -> None:
+        pdf.ln(4)
+        pdf.set_font(FAMILY, "", 7.5)
+        pdf.set_text_color(110, 110, 110)
+        pdf.cell(0, 4, f"{AGENCY}  |  {LICENSE}", align="C",
+                 new_x=XPos.LMARGIN, new_y=YPos.NEXT)
         pdf.set_text_color(0, 0, 0)
 
-    head_row()
+    if simple:
+        pdf.set_font(FAMILY, "", 8)
+        for i in range(ROSTER_MAX):
+            v = win[i] if i < len(win) else None
+            line = (f"{i + 1}.  {v['name']}  ({v['age']}, {v['city']})"
+                    if v else f"{i + 1}.  -")
+            pdf.cell(0, 5, line, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        footer_line()
+        pdf.output(OUT_DIR / "roster.pdf")
+        return
+
+    half = ROSTER_MAX // 2
+    widths = (8, 40, 7, 16)          # 71 mm per block, gap 8, 150 mm total
+    gap = 8
+
+    pdf.set_font(FAMILY, "B", 7.5)
+    pdf.set_fill_color(*NAVY[:3])
+    pdf.set_text_color(255, 255, 255)
+    for block in range(2):
+        for w, label, align in zip(widths, ("NO.", "NAME", "AGE", "CITY"),
+                                   ("C", "L", "C", "L")):
+            pdf.cell(w, 6.5, label, border=1, fill=True, align=align)
+        if block == 0:
+            pdf.cell(gap, 6.5, "", border=0)
+    pdf.ln()
+    pdf.set_text_color(0, 0, 0)
+
     pdf.set_font(FAMILY, "", 7.5)
     for r in range(half):
         for block in range(2):
@@ -1088,21 +1111,16 @@ def create_roster(apps: list[dict]) -> None:
             v = win[i] if i < len(win) else None
             pdf.set_fill_color(244, 246, 251) if r % 2 == 0 else pdf.set_fill_color(255, 255, 255)
             vals = (str(i + 1),
-                    v["name"][:30] if v else "",
+                    v["name"][:26] if v else "",
                     str(v["age"]) if v else "",
-                    v["city"][:14] if v else "")
+                    v["city"][:12] if v else "")
             for w, val, align in zip(widths, vals, ("C", "L", "C", "L")):
                 pdf.cell(w, 6.2, val, border=1, fill=True, align=align)
             if block == 0:
                 pdf.cell(gap, 6.2, "", border=0)
         pdf.ln()
 
-    pdf.ln(4)
-    pdf.set_font(FAMILY, "", 7.5)
-    pdf.set_text_color(110, 110, 110)
-    pdf.cell(0, 4, f"{AGENCY}  |  {LICENSE}", align="C",
-             new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.set_text_color(0, 0, 0)
+    footer_line()
     pdf.output(OUT_DIR / "roster.pdf")
 
 
@@ -1181,11 +1199,21 @@ def main() -> None:
     if dirty:
         save_apps(apps)
 
-    # Public surface: rebuilt every run, same window as the page list.
+    # Public surface: rebuilt every run, same window as the page list. Each
+    # writer is isolated so one failure cannot take the other two down.
     win, dropped = roll(apps)
-    write_home(apps)
-    write_roster_page(apps)
-    create_roster(apps)
+    for writer, name in ((write_home, "home page"),
+                         (write_roster_page, "roster page")):
+        try:
+            writer(apps)
+        except Exception as exc:
+            print(f"FAILED {name}: {type(exc).__name__}: {exc}")
+    try:
+        create_roster(apps)
+    except Exception as exc:
+        print(f"FAILED roster PDF ({type(exc).__name__}: {exc}) - retrying one column")
+        create_roster(apps, simple=True)
+    print(f"roster pdf: {(OUT_DIR / 'roster.pdf').resolve()}")
     for v in dropped:
         print(f"rolled off: {v['name']} (held line 1, now off the window)")
     print(f"roster: {len(win)} of {ROSTER_MAX} listed, rebuilt "
@@ -1195,3 +1223,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+# ===================== PART 2 ENDS HERE - continue with part 3 =====================
+# ===================== PART 1 ENDS HERE - continue with part 2 =====================
