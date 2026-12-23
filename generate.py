@@ -7,15 +7,20 @@ Add an applicant locally:
       --address "44 Burgos St., Bacolod City 6100" --city Bacolod \
       --age 29 --dob "08 June 1997"
 
-Stages: 1 offer alone. 2 receipt and pre-approval. 3 approval, itinerary and
-arrival sheet, and the flight is frozen. Documents above the current stage are
-deleted on rebuild, so a guessable filename can't leak a later stage.
+Stages: 1 offer. 2 receipt. 3 pre-approval. 4 approval, itinerary and arrival
+sheet, and the flight is frozen. Documents above the current stage are deleted
+on rebuild, so a guessable filename can't leak a later stage.
 Set "archived": true to drop someone off the roster while keeping their page.
+
+The placement fee is the employer's. The worker pays processing (stage 1) and
+IRCC's own charges (stage 2), which are held and returned on arrival. Only the
+handling charge inside stage 2 is retained.
 
 Identifiers are seeded per field from the name, never from draw order, so
 adding a passport to one applicant cannot shift another's LMIA.
 
-GCASH_NAME is unconfirmed - see the warning at build time.
+Payment is recorded as GCash with no payee name; the receipt names the mode
+only.
 """
 from __future__ import annotations
 
@@ -63,26 +68,28 @@ RATE_DATE = "23 December 2026"
 # Stage 1 is peso-native: DMW filing, notarisation, courier are peso costs.
 STAGE1_LOCAL = 12_500
 
-# Stage 2 is the CAD itemisation. One home for these three government fees.
-SETTLEMENT_ITEMS = [
+# Stage 2 is IRCC's own charges, plus one agency handling line.
+GOVERNMENT_ITEMS = [
     ("IRCC work permit fee", 155),
     ("Open work permit holder fee", 100),
     ("Biometrics", 85),
-    ("Agency handling", 60),
 ]
-SETTLEMENT_CAD = sum(c for _, c in SETTLEMENT_ITEMS)          # 400
+HANDLING_CAD = 60
+
+GOVERNMENT_CAD = sum(c for _, c in GOVERNMENT_ITEMS)          # 340
+SETTLEMENT_CAD = GOVERNMENT_CAD + HANDLING_CAD                # 400
 SETTLEMENT_LOCAL = round(SETTLEMENT_CAD * RATE)               # 17,800
+GOVERNMENT_LOCAL = round(GOVERNMENT_CAD * RATE)               # 15,130
 
 FEE_LOCAL = STAGE1_LOCAL + SETTLEMENT_LOCAL                   # 30,300
 BALANCE_LOCAL = SETTLEMENT_LOCAL
 STAGE1_CAD = round(STAGE1_LOCAL / RATE)                       # 281
 FEE_CAD = STAGE1_CAD + SETTLEMENT_CAD                         # 681
 
-GCASH_NAME = "M. Santos"
-GCASH_CONFIRMED = False
-
 FLIGHT_LEAD = 3
 START_LEAD = 5
+
+STAGE_MODEL = 2
 
 NAVY = (18, 44, 82, 255)
 INK = (24, 30, 48, 255)
@@ -302,7 +309,8 @@ def out_dir(v: dict) -> Path:
     d = OUT_DIR / folder(v)
     d.mkdir(parents=True, exist_ok=True)
     return d
-  # ---------------------------------------------------------------- documents
+
+# ---------------------------------------------------------------- documents
 
 def create_job_offer(v: dict, day: date, start_text: str) -> None:
     d = out_dir(v)
@@ -341,31 +349,37 @@ def create_job_offer(v: dict, day: date, start_text: str) -> None:
     pdf.para(
         "1. Approval of a Canadian work permit by IRCC.\n"
         "2. Payment of the two stages in the fee schedule below - stage 1 on "
-        "acceptance, stage 2 at biometrics.\n"
+        "acceptance, stage 2 at biometrics. The placement fee is the employer's.\n"
         "3. Medical clearance from an IRCC panel physician.\n"
         "4. Signed contract returned within 15 days of this letter."
     )
 
-    # Fee schedule. Both stages named, one rate, no second home for the
-    # government fees anywhere else in the set.
+    # Fee schedule. The placement fee is stated once, as the employer's, so
+    # nothing on this page can be read as a worker-paid placement fee.
     pdf.ln(3)
-    pdf.head("PLACEMENT FEE - PAYABLE IN TWO STAGES")
+    pdf.head("FEES")
+    pdf.para(
+        "PLACEMENT FEE: paid by the employer. It is not part of the amounts below "
+        "and is not charged to you."
+    )
     pdf.para(
         f"Stage 1, processing: PHP {STAGE1_LOCAL:,} (approx. CAD ${STAGE1_CAD}). "
         "DMW filing, IRCC filing, notarisation, courier. Due on acceptance."
     )
     pdf.para(
         f"Stage 2, settlement funds: PHP {SETTLEMENT_LOCAL:,}. "
-        + "; ".join(f"{label} CAD ${amount}" for label, amount in SETTLEMENT_ITEMS)
-        + f". Converted at {RATE:.2f} on {RATE_DATE}; the peso figures above are "
-        "fixed and are not adjusted if the rate moves. Due at the biometrics stage."
+        + "; ".join(f"{label} CAD ${amount}" for label, amount in GOVERNMENT_ITEMS)
+        + f"; agency handling CAD ${HANDLING_CAD}. Converted at {RATE:.2f} on "
+        f"{RATE_DATE}; the peso figures above are fixed and are not adjusted if the "
+        "rate moves. Due at the biometrics stage."
     )
     pdf.set_font(FAMILY, "B", 10.5)
     pdf.cell(0, 6, f"TOTAL: PHP {FEE_LOCAL:,} (approx. CAD ${FEE_CAD})",
              new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.para(
-        "Refunded in full if the work permit is refused. If the permit is issued, "
-        "stage 2 is held and returned to you on arrival."
+        f"Of stage 2, the government portion (PHP {GOVERNMENT_LOCAL:,}) is held and "
+        "returned to you on arrival. The handling charge is retained. Both stages "
+        "are refunded in full if the work permit is refused."
     )
 
     pdf.sign_block("Maria Reyes", "HR Coordinator")
@@ -393,16 +407,29 @@ def create_receipt(v: dict, day: date) -> None:
 
     pdf.para(
         f"Received in full the stage 1 amount of PHP {STAGE1_LOCAL:,.2f}. "
-        f"Stage 1 is settled; nothing further is due on it."
+        "Stage 1 is settled; nothing further is due on it."
     )
     pdf.ln(2)
+
+    pdf.head("THE PLACEMENT FEE")
+    pdf.para(
+        "The placement fee for this job is paid by the employer. It is not part of "
+        "the amounts on this receipt and is not charged to you."
+    )
+    pdf.ln(2)
+
     pdf.head("STAGE 2 - OUTSTANDING")
     pdf.para(
         f"PHP {BALANCE_LOCAL:,} (approx. CAD ${SETTLEMENT_CAD}), payable at the "
-        "biometrics stage. Covers the IRCC work permit fee, the open work permit "
-        "holder fee, biometrics and handling. Returned to you on arrival if the "
-        "permit is issued; the whole amount is refunded if the permit is refused."
+        "biometrics stage. Of this, PHP "
+        f"{GOVERNMENT_LOCAL:,} is IRCC's own charge - work permit fee, open work "
+        "permit holder fee and biometrics - which is held and returned to you on "
+        f"arrival. The remaining PHP {BALANCE_LOCAL - GOVERNMENT_LOCAL:,} "
+        f"(CAD ${HANDLING_CAD}) is our handling charge for the paperwork and is "
+        "retained."
     )
+    pdf.ln(2)
+    pdf.para("If the permit is refused, both stages are refunded in full.")
     pdf.ln(2)
     pdf.para("Keep this receipt. It is required with your passport submission.")
 
@@ -436,14 +463,18 @@ def create_preapproval(v: dict, day: date) -> None:
     pdf.head("STATUS: ELIGIBLE - permit not yet issued")
     pdf.ln(1)
     pdf.para(
+        "SETTLEMENT FUNDS RECEIVED\n"
+        f"PHP {SETTLEMENT_LOCAL:,} (approx. CAD ${SETTLEMENT_CAD}) has been received "
+        "and is held. The government portion is returned to you on arrival; the "
+        "handling charge is retained. These are IRCC's charges and are not a "
+        "placement fee - the placement fee is the employer's."
+    )
+    pdf.ln(2)
+    pdf.para(
         "REMAINING BEFORE ISSUANCE\n"
-        f"1. Settlement funds: PHP {SETTLEMENT_LOCAL:,} (approx. CAD ${SETTLEMENT_CAD}), "
-        "payable at the biometrics stage. Covers the IRCC permit fee, the open permit "
-        "holder fee, biometrics and handling - nothing on this list is charged twice. "
-        "Returned to you on arrival if the permit is issued.\n"
-        "2. Biometrics appointment at VFS Global Manila, booked within 14 days.\n"
-        "3. Passport submission for visa counterfoil.\n"
-        "4. PDOS certificate from the DMW."
+        "1. Biometrics appointment at VFS Global Manila, booked within 14 days.\n"
+        "2. Passport submission for visa counterfoil.\n"
+        "3. PDOS certificate from the DMW."
     )
     pdf.ln(2)
     pdf.para("Failure to complete within 45 days returns the file to the queue.")
@@ -468,7 +499,7 @@ def create_approval(v: dict, day: date) -> None:
     pdf.ln(3)
 
     pdf.para(
-        "Your settlement funds and biometrics have cleared. Work permit approved for "
+        "Your biometrics and settlement funds have cleared. Work permit approved for "
         f"24 months with {EMPLOYER}, Edmonton, Alberta."
     )
     pdf.ln(3)
@@ -584,10 +615,10 @@ def create_arrival(v: dict, flight: date) -> None:
 DOCS = [
     ("Job offer letter", "1_job_offer.pdf", 1),
     ("Payment receipt", "2_receipt.pdf", 2),
-    ("Pre-approval notice", "3_preapproval.pdf", 2),
-    ("Approval and port of entry letter", "4_approval.pdf", 3),
-    ("Itinerary and e-ticket", "5_itinerary.pdf", 3),
-    ("Arrival and pickup instructions", "6_arrival.pdf", 3),
+    ("Pre-approval notice", "3_preapproval.pdf", 3),
+    ("Approval and port of entry letter", "4_approval.pdf", 4),
+    ("Itinerary and e-ticket", "5_itinerary.pdf", 4),
+    ("Arrival and pickup instructions", "6_arrival.pdf", 4),
 ]
 
 STAGE_MAX = max(need for _, _, need in DOCS)
@@ -609,7 +640,7 @@ def sweep(v: dict) -> None:
         p = d / fname
         if need > stage and p.exists():
             p.unlink()
-      
+
 # ---------------------------------------------------------------- pages
 
 PAGE_CSS = """body{font:16px/1.65 system-ui,sans-serif;max-width:700px;margin:3rem auto;
@@ -661,9 +692,9 @@ Internal index. Send applicants their personal link, not this page.</div>
 # ---------------------------------------------------------------- data
 
 SAVE_KEYS = ("name", "passport", "address", "city", "age", "dob", "stage",
-             "archived", "issued", "approved", "flight_date", "start_date",
-             "start_date_source_flight", "revision", "lmia", "app_ref",
-             "file_no", "receipt_no", "pnr", "ticket", "token")
+             "stage_v", "archived", "issued", "approved", "flight_date",
+             "start_date", "start_date_source_flight", "revision", "lmia",
+             "app_ref", "file_no", "receipt_no", "pnr", "ticket", "token")
 
 
 def load_apps() -> tuple[list[dict], bool]:
@@ -678,6 +709,13 @@ def load_apps() -> tuple[list[dict], bool]:
             dirty = True
         if not isinstance(v.get("stage", 1), int):
             v["stage"] = int(v.get("stage", 1))
+            dirty = True
+        # Stage model 1 had pre-approval at 2 and approval at 3. Model 2 puts
+        # the receipt alone at 2, so a stored 3 becomes a 4.
+        if int(v.get("stage_v", 1)) < STAGE_MODEL:
+            if v["stage"] >= 3:
+                v["stage"] += 1
+            v["stage_v"] = STAGE_MODEL
             dirty = True
     return apps, dirty
 
@@ -726,7 +764,7 @@ def build(v: dict) -> bool:
     flight: date | None = None
     start_text = "Within 5 days of arrival (flight date to be confirmed)"
 
-    if stage >= 3:
+    if stage >= 4:
         if "approved" not in v:
             v["approved"] = (issued + timedelta(days=12)).isoformat()
             dirty = True
@@ -766,8 +804,9 @@ def build(v: dict) -> bool:
         create_job_offer(v, issued, start_text)
     if stage >= 2:
         create_receipt(v, issued)
-        create_preapproval(v, issued)
     if stage >= 3:
+        create_preapproval(v, issued)
+    if stage >= 4:
         create_approval(v, date.fromisoformat(v["approved"]))
         create_itinerary(v, flight)
         create_arrival(v, flight)
@@ -827,6 +866,7 @@ def main() -> None:
             "age": age,
             "dob": args.dob.strip(),
             "stage": 1,
+            "stage_v": STAGE_MODEL,
             "revision": 1,
             "token": token(),
         })
