@@ -34,7 +34,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install fpdf2 pillow
-      - name: Append applicant
+      - name: Add applicant and save
         env:
           N: ${{ inputs.name }}
           P: ${{ inputs.passport }}
@@ -42,7 +42,19 @@ jobs:
           C: ${{ inputs.city }}
           A: ${{ inputs.age }}
           D: ${{ inputs.dob }}
-        run: python generate.py --add "$N" --passport "$P" --address "$A1" --city "$C" --age "$A" --dob "$D"
+        run: |
+          git config user.name "portal-bot"
+          git config user.email "bot@users.noreply.github.com"
+          for i in 1 2 3 4 5; do
+            git fetch origin main
+            git reset --hard origin/main
+            python generate.py --add "$N" --passport "$P" --address "$A1" --city "$C" --age "$A" --dob "$D"
+            git add applicants.json
+            git commit -m "add applicant: $N"
+            git push origin HEAD:main && exit 0
+            sleep 5
+          done
+          exit 1
       - name: Show link
         run: |
           OWNER="${GITHUB_REPOSITORY%%/*}"
@@ -50,10 +62,3 @@ jobs:
           FOLDER=$(python -c "import json;print(json.load(open('applicants.json'))[-1]['token'])")
           SLUG=$(python -c "import json,re;n=json.load(open('applicants.json'))[-1]['name'];print(re.sub(r'[^A-Za-z0-9]+','_',n).strip('_'))")
           echo "### Send this: https://$OWNER.github.io/$NAME/$SLUG-$FOLDER/" >> "$GITHUB_STEP_SUMMARY"
-      - name: Commit data
-        run: |
-          git config user.name "portal-bot"
-          git config user.email "bot@users.noreply.github.com"
-          git add applicants.json
-          git commit -m "add applicant: ${{ inputs.name }}"
-          git push
