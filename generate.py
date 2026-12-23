@@ -7,21 +7,23 @@ Add an applicant locally:
       --address "44 Burgos St., Bacolod City 6100" --city Bacolod \
       --age 29 --dob "08 June 1997"
 
+List the page passwords:
+  python generate.py --show
+
 Stages: 1 offer. 2 receipt. 3 pre-approval. 4 approval, itinerary and arrival
 sheet, and the flight is frozen. Documents above the current stage are deleted
 on rebuild, so a guessable filename can't leak a later stage.
 Set "archived": true to drop someone off the roster while keeping their page.
 
 The public roster is a fixed 46 numbered lines out of 50 slots, so the open
-place is always visible. It lives on its own page (applicants.html); the home
-page only links to it. Roster order is the file order, so an appended record is
-always the next number: at 46 the first entry drops off, the rest move up one
-place, and the newcomer lands on 46. The link list on the page is the same
-window in the same order, and the PDF is that same window.
+place is always visible. A new applicant enters at the tail and the earliest
+falls off once the list is full. The link list on the page is the same window in
+the same order.
 
-Each applicant's own page sits behind a password generated at intake and printed
-to the console so the office can send it. The roster is public and shows nothing
-but number, name, age and city.
+Each applicant's own page sits behind a password generated at intake. It is
+printed to the console on every run, listed by --show, and dumped to
+passwords.txt at the repo root. The roster is public and shows nothing but
+number, name, age and city.
 
 The placement fee is the employer's. The worker pays processing (stage 1) and
 IRCC's own charges (stage 2), which are held and returned on arrival. Only the
@@ -36,7 +38,6 @@ only.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import random
@@ -54,6 +55,7 @@ from PIL import Image, ImageDraw
 OUT_DIR = Path("output")
 ASSET_DIR = Path("assets")
 DATA = Path("applicants.json")
+KEYS = Path("passwords.txt")
 LOGO = ASSET_DIR / "logo.png"
 SIG = ASSET_DIR / "signature.png"
 SIG2 = ASSET_DIR / "signature2.png"
@@ -105,10 +107,9 @@ START_LEAD = 5
 
 STAGE_MODEL = 2
 
-# The roster is a fixed block of lines inside a larger pool of slots. The file
-# order is the intake order: an appended record is the next line, the earliest
-# falls off once the block is full, and every remaining name moves up one
-# place. The page list and the PDF are always the same window.
+# The roster is a fixed block of lines inside a larger pool of slots. Newest
+# entry joins the tail, the earliest falls off. The page list and the PDF are
+# always the same window.
 ROSTER_MAX = 46
 SLOTS_TOTAL = 50
 
@@ -129,17 +130,6 @@ PICKUP_NAME = "R. Villanueva"
 PICKUP_ROLE = "Settlement Officer, Northern Pines Care Home"
 PICKUP_TEL = "+1 (780) 782-3341"
 HOUSING = "11723 Jasper Avenue NW, Edmonton, AB T5K 0N2"
-
-# Document order. Index + 1 is the stage that first produces the file, which is
-# what sweep() keys off, so the two can never drift apart.
-DOCS = [
-    ("1_job_offer.pdf", "Job offer letter"),
-    ("2_receipt.pdf", "Payment receipt - stage 1"),
-    ("3_preapproval.pdf", "IRCC pre-approval"),
-    ("4_approval.pdf", "IRCC approval"),
-    ("5_itinerary.pdf", "Flight itinerary"),
-    ("6_arrival.pdf", "Arrival sheet"),
-]
 
 LEAF = [
     (0.500, 0.000), (0.440, 0.180), (0.320, 0.110), (0.355, 0.290),
@@ -246,32 +236,11 @@ def _seeded(v: dict, *parts: str) -> random.Random:
     return random.Random("|".join([v["name"], *parts]))
 
 
-def _digits(v: dict, kind: str, n: int) -> str:
-    rng = _seeded(v, kind)
-    return "".join(rng.choice("0123456789") for _ in range(n))
-
-
 def passport_no(v: dict) -> str:
     rng = _seeded(v, "passport")
     return "P" + "".join(rng.choice("0123456789") for _ in range(7)) + rng.choice(
         "ABCDEFGHJKLMNPQRSTUVWXYZ"
     )
-
-
-def lmia_no(v: dict) -> str:
-    return _digits(v, "lmia", 8)
-
-
-def app_ref(v: dict) -> str:
-    return "GC-" + _digits(v, "app_ref", 6)
-
-
-def file_no(v: dict) -> str:
-    return "MNL-" + _digits(v, "file_no", 8)
-
-
-def receipt_no(v: dict) -> str:
-    return "AR-" + _digits(v, "receipt_no", 7)
 
 
 def _pnr(v: dict) -> str:
@@ -285,14 +254,7 @@ def _ticket(v: dict) -> str:
 
 
 def roster(apps: list[dict]) -> list[dict]:
-    """The public window: live applicants, in the order they were added.
-
-    The array order in applicants.json is the intake order, so a record
-    appended by --add is always the next line. Once the window is full the
-    first entry drops off, every remaining name moves up one place, and the
-    newcomer lands on 46. Numbers are positional, so the shift renumbers
-    itself on both the page and the PDF.
-    """
+    """The public window: live applicants only, newest last, capped."""
     live = [v for v in apps if not v.get("archived")]
     return live[-ROSTER_MAX:]
 
@@ -300,56 +262,6 @@ def roster(apps: list[dict]) -> list[dict]:
 def status(v: dict) -> str:
     """Qualified until the decision issues; approved from stage 4 on."""
     return "APPROVED" if int(v.get("stage", 1)) >= STATUS_STAGE else "QUALIFIED"
-
-
-# ---------------------------------------------------------------- store
-
-def load_apps() -> tuple[list[dict], bool]:
-    if not DATA.exists():
-        return [], False
-    apps = json.loads(DATA.read_text())
-    dirty = False
-    for v in apps:
-        # Identifiers are seeded from the name and stored, so a later edit to
-        # one record can never renumber anyone else.
-        for key, fn in (("lmia", lmia_no), ("app_ref", app_ref), ("file_no", file_no)):
-            if not v.get(key):
-                v[key] = fn(v)
-                dirty = True
-        if not v.get("receipt_no"):
-            v["receipt_no"] = receipt_no(v)
-            dirty = True
-        if not v.get("token"):
-            v["token"] = token()
-            dirty = True
-        if not v.get("password"):
-            v["password"] = password()
-            dirty = True
-        if not v.get("passport"):
-            v["passport"] = passport_no(v)
-            dirty = True
-        if int(v.get("stage_v", 1)) < STAGE_MODEL:
-            v["stage_v"] = STAGE_MODEL
-            dirty = True
-        if "revision" not in v:
-            v["revision"] = 1
-            dirty = True
-    return apps, dirty
-
-
-def save_apps(apps: list[dict]) -> None:
-    DATA.write_text(json.dumps(apps, indent=2, ensure_ascii=False) + "\n")
-
-
-def sweep(v: dict) -> None:
-    """Delete every document above the current stage."""
-    d = out_dir(v)
-    stage = int(v.get("stage", 1))
-    for i, (name, _) in enumerate(DOCS, start=1):
-        if i > stage:
-            p = d / name
-            if p.exists():
-                p.unlink()
 
 
 # ---------------------------------------------------------------- document base
@@ -631,43 +543,22 @@ def create_approval(v: dict, day: date) -> None:
     pdf.kv("FILE NO.", v["file_no"])
     pdf.kv("TO", v["name"])
     pdf.kv("PASSPORT", v["passport"])
-    pdf.kv("DATE OF BIRTH", v["dob"])
-    pdf.kv("LMIA", v["lmia"])
-    pdf.kv("OCCUPATION", "Caregiver, NOC 44101, TEER 4")
-    pdf.kv("EMPLOYER", EMPLOYER)
     pdf.ln(3)
 
     pdf.para(
-        "Your application for a Temporary Work Permit (Caregiver, NOC 44101) has been "
-        "approved. The decision below is final for the file as submitted; the permit "
-        "is issued as a visa counterfoil against passport "
-        f"{v['passport']} and a work permit is printed at the port of entry."
+        "Your biometrics and settlement funds have cleared. Work permit approved for "
+        f"24 months with {EMPLOYER}, Edmonton, Alberta."
+    )
+    pdf.ln(3)
+    pdf.head("PORT OF ENTRY LETTER OF INTRODUCTION")
+    pdf.para(
+        "Present this at CBSA on arrival. The permit is issued at the port of entry "
+        "and is valid for 24 months."
     )
     pdf.ln(2)
-    pdf.head("TERMS OF THE DECISION")
     pdf.para(
-        f"1. Employer: {EMPLOYER}, Edmonton, Alberta.\n"
-        "2. Occupation: caregiver, NOC 44101, TEER 4. Work permit only, this "
-        "occupation and this employer.\n"
-        f"3. Validity: 24 months from the date of entry.\n"
-        "4. Entry before the counterfoil expiry; travel booked on the itinerary "
-        "already on file."
-    )
-    pdf.ln(2)
-    pdf.head("SETTLEMENT FUNDS - HELD")
-    pdf.para(
-        f"PHP {GOVERNMENT_LOCAL:,} (approx. CAD ${GOVERNMENT_CAD}) of the funds you "
-        "paid is IRCC's own charge and is released to you on arrival. The handling "
-        f"charge of CAD ${HANDLING_CAD} (PHP {BALANCE_LOCAL - GOVERNMENT_LOCAL:,}) "
-        "is retained. The placement fee was the employer's throughout."
-    )
-    pdf.ln(2)
-    pdf.head("BEFORE YOU TRAVEL")
-    pdf.para(
-        "Carry this decision, the visa counterfoil, the PDOS certificate and the "
-        "arrival sheet in hand luggage, not checked. Report to the settlement "
-        f"officer named on the arrival sheet on landing: {PICKUP_NAME}, "
-        f"{PICKUP_TEL}."
+        "NEXT: passport submission, PDOS certificate, travel within 30 days of the "
+        "counterfoil date."
     )
 
     pdf.sign_block("Jennifer Mitchell", "Visa Officer / IRCC-4512-0921", SIG2)
@@ -676,296 +567,530 @@ def create_approval(v: dict, day: date) -> None:
 
 def create_itinerary(v: dict, flight: date) -> None:
     d = out_dir(v)
-    pdf = Doc("Flight Itinerary")
+    pdf = Doc("Itinerary and E-Ticket")
     pdf.ref = v["pnr"]
     pdf.rev = int(v.get("revision", 1))
     pdf.add_page()
-    pdf.h1("FLIGHT ITINERARY AND TICKET", 14)
-    pdf.sub("Issued against the approved work permit - do not rebook without notice")
+    pdf.h1("ELECTRONIC TICKET AND ITINERARY", 13)
+    pdf.sub(f"Booking reference {v['pnr']}  |  Ticket {v['ticket']}  |  Issued "
+            f"{(flight - timedelta(days=FLIGHT_LEAD)).strftime('%d %B %Y')}")
 
     pdf.kv("PASSENGER", v["name"])
     pdf.kv("PASSPORT", v["passport"])
-    pdf.kv("BOOKING REF. (PNR)", v["pnr"])
     pdf.kv("TICKET NO.", v["ticket"])
-    pdf.kv("ISSUED", flight.strftime("%d %B %Y"))
-    pdf.kv("ROUTING", "Manila (MNL) - Vancouver (YVR) - Edmonton (YEG)")
+    pdf.kv("BOOKING REF.", v["pnr"])
+    pdf.kv("FARE", "Prepaid by employer - no charge at check-in")
+    pdf.kv("BAGGAGE", "2 pieces x 23 kg checked, 1 x 7 kg cabin")
+    pdf.ln(4)
+
+    pdf.head("OUTBOUND - MANILA TO EDMONTON")
+    pdf.ln(1)
+    pdf.kv("SEGMENT 1", f"PR116  Manila (MNL) T2 -> Vancouver (YVR)  "
+                        f"{flight.strftime('%d %b %Y')}  23:55 - 22:55")
+    pdf.kv("SEGMENT 2", f"AC244  Vancouver (YVR) -> Edmonton (YEG)  "
+                        f"{(flight + timedelta(days=1)).strftime('%d %b %Y')}  01:15 - 03:50")
+    pdf.kv("CONNECTION", "YVR, 2h 20m, international to domestic transfer")
     pdf.ln(3)
 
-    pdf.head("SEGMENTS")
-    pdf.set_font(FAMILY, "", 10)
-    pdf.multi_cell(
-        0, 5.5,
-        f"PR 116   {flight:%d %B %Y}   MNL T2 08:20  ->  YVR M 05:10  (same day)\n"
-        f"AC 8126  {flight:%d %B %Y}   YVR M 07:40  ->  YEG 10:05\n",
-        new_x=XPos.LMARGIN, new_y=YPos.NEXT,
+    pdf.para(
+        "Check in at Manila Terminal 2, three hours before departure. Present this "
+        "itinerary and your passport with the visa counterfoil. Baggage is tagged "
+        "through to Edmonton."
     )
     pdf.ln(2)
     pdf.para(
-        "Checked baggage: two pieces, 23 kg each. Hand luggage: one piece, 7 kg. "
-        "Carry the approval decision, passport and PDOS certificate on your person."
+        "At Vancouver, follow signs for Domestic Connections and clear CBSA before "
+        "proceeding to the Edmonton gate. Do not exit the terminal."
     )
     pdf.ln(2)
-    pdf.head("ON ARRIVAL AT YEG")
-    pdf.para(
-        f"{PICKUP_NAME}, {PICKUP_ROLE}, meets the flight at the arrivals hall and "
-        f"takes you to the accommodation below. Contact {PICKUP_TEL} if the flight "
-        "is delayed or you are held at the counter."
-    )
-    pdf.kv("ACCOMMODATION", HOUSING)
-    pdf.ln(2)
-    pdf.para(
-        "Report any change of flight to the office before departure. The ticket is "
-        "fixed to the approved travel window."
-    )
+    pdf.para("Reconfirm the booking 24 hours before departure. "
+             f"Quoting {v['pnr']} to any PAL office works.")
+
     pdf.output(d / "5_itinerary.pdf")
 
 
 def create_arrival(v: dict, flight: date) -> None:
     d = out_dir(v)
-    pdf = Doc("Arrival Sheet")
-    pdf.ref = v["app_ref"]
-    pdf.rev = int(v.get("revision", 1))
-    pdf.add_page()
-    pdf.h1("ARRIVAL SHEET", 14)
-    pdf.sub("Keep this with your passport - hand luggage, not checked")
+    landed = flight + timedelta(days=1)
 
-    pdf.kv("NAME", v["name"])
+    pdf = Doc("Arrival and Pickup Instructions")
+    pdf.ref = v["app_ref"]
+    pdf.add_page()
+    pdf.h1("ARRIVAL AND PICKUP INSTRUCTIONS", 13)
+    pdf.sub(f"Edmonton International (YEG)  |  {landed.strftime('%d %B %Y')}, 03:50")
+
+    pdf.kv("ARRIVING", v["name"])
     pdf.kv("PASSPORT", v["passport"])
-    pdf.kv("ARRIVAL", f"{flight:%d %B %Y}, 10:05, Edmonton International (YEG)")
-    pdf.kv("MEETS YOU", f"{PICKUP_NAME} - {PICKUP_TEL}")
-    pdf.kv("ROLE", PICKUP_ROLE)
-    pdf.kv("ACCOMMODATION", HOUSING)
+    pdf.kv("FLIGHT", f"AC244 from Vancouver, booking {v['pnr']}")
+    pdf.kv("MEETS YOU", f"{PICKUP_NAME}, {PICKUP_ROLE}")
+    pdf.kv("CONTACT", PICKUP_TEL)
+    pdf.kv("HOUSING", HOUSING)
     pdf.ln(3)
 
-    pdf.head("AT THE PORT OF ENTRY")
+    pdf.head("AT THE AIRPORT")
     pdf.para(
-        "Present the work permit counterfoil and the approval decision to the officer. "
-        "The officer prints the work permit at the counter. Do not leave the counter "
-        "without it - the permit is the authority to work, not the visa."
+        "1. Clear CBSA. Present your passport with the counterfoil and the port of "
+        "entry letter. The permit is printed at the desk.\n"
+        "2. Collect your bags from the carousel.\n"
+        "3. Exit into the arrivals hall and look for a sign with your name.\n"
+        "4. If nobody is there after 20 minutes, call the number above."
     )
-    pdf.ln(2)
-    pdf.head("FIRST SEVEN DAYS")
+    pdf.ln(3)
+
+    pdf.head("KEEP IN HAND AT THE DESK")
     pdf.para(
-        "1. Settle into the accommodation; the officer hands over the keys.\n"
-        "2. Social Insurance Number (SIN) at Service Canada, Canada Place.\n"
-        "3. Alberta Health Care registration.\n"
-        "4. Bank account, then payroll details to the employer.\n"
-        "5. Report to the care home for orientation before the start date."
+        f"- Passport, visa counterfoil\n- Port of entry letter (file {v['file_no']})\n"
+        f"- Job offer, LMIA {v['lmia']}\n- PDOS certificate\n"
+        "- This sheet, showing the housing address"
     )
-    pdf.ln(2)
-    pdf.head("SETTLEMENT FUNDS")
+    pdf.ln(3)
+
+    pdf.head("FIRST 48 HOURS")
     pdf.para(
-        f"PHP {GOVERNMENT_LOCAL:,} (approx. CAD ${GOVERNMENT_CAD}) is released to you "
-        "on arrival against this sheet. The handling charge is retained and is not "
-        "returned."
+        f"- Housing at {HOUSING}. Shared, utilities included, keys handed over on arrival.\n"
+        "- Bring the permit to the office on the first working day for payroll.\n"
+        "- Apply for a Social Insurance Number at Service Canada, 2nd floor, "
+        "Canada Place, 9700 Jasper Avenue.\n"
+        "- Alberta health card application is filed by the employer."
     )
-    pdf.ln(2)
-    pdf.head("EMERGENCY")
-    pdf.para(
-        f"{PICKUP_NAME}, {PICKUP_TEL}. Office hours Manila line {TEL} for anything "
-        "the officer cannot resolve."
-    )
+    pdf.ln(3)
+    pdf.para("Keep this sheet with your documents until payroll is set up.")
+
     pdf.output(d / "6_arrival.pdf")
+
+
+def create_roster(apps: list[dict]) -> None:
+    """Public numbered roster. Always ROSTER_MAX lines so open slots stay visible."""
+    rows = roster(apps)
+    pdf = Doc("Applicants")
+    pdf.ref = "ROSTER"
+    pdf.add_page()
+    pdf.h1("APPLICANTS", 13)
+
+    widths = (14, 86, 18, 52)
+    heads = ("#", "NAME", "AGE", "CITY")
+    pdf.set_font(FAMILY, "B", 8)
+    pdf.set_fill_color(NAVY[0], NAVY[1], NAVY[2])
+    pdf.set_text_color(255, 255, 255)
+    for w, label in zip(widths, heads):
+        pdf.cell(w, 6, label, fill=True, align="C" if label != "NAME" else "L")
+    pdf.ln(6)
+    pdf.set_text_color(0, 0, 0)
+    pdf.set_font(FAMILY, "", 8.5)
+
+    for i in range(1, ROSTER_MAX + 1):
+        v = rows[i - 1] if i <= len(rows) else None
+        pdf.set_fill_color(240, 242, 246) if i % 2 == 0 else pdf.set_fill_color(255, 255, 255)
+        pdf.cell(widths[0], 4.4, f"{i:02d}", fill=True, align="C")
+        pdf.cell(widths[1], 4.4, v["name"][:40] if v else "", fill=True)
+        pdf.cell(widths[2], 4.4, str(v["age"]) if v else "", fill=True, align="C")
+        pdf.cell(widths[3], 4.4, v["city"][:26] if v else "", fill=True)
+        pdf.ln(4.4)
+
+    pdf.output(OUT_DIR / "approved.pdf")
+
+
+DOCS = [
+    ("Job offer letter", "1_job_offer.pdf", 1),
+    ("Payment receipt", "2_receipt.pdf", 2),
+    ("Pre-approval notice", "3_preapproval.pdf", 3),
+    ("Approval and port of entry letter", "4_approval.pdf", 4),
+    ("Itinerary and e-ticket", "5_itinerary.pdf", 4),
+    ("Arrival and pickup instructions", "6_arrival.pdf", 4),
+]
+
+STAGE_MAX = max(need for _, _, need in DOCS)
+
+
+def released(v: dict) -> list[tuple[str, Path]]:
+    stage = int(v.get("stage", 1))
+    d = OUT_DIR / folder(v)
+    return [(label, d / fname) for label, fname, need in DOCS if need <= stage]
+
+
+def sweep(v: dict) -> None:
+    """Delete anything above the current stage so a regression can't leak."""
+    stage = int(v.get("stage", 1))
+    d = OUT_DIR / folder(v)
+    if not d.exists():
+        return
+    for _, fname, need in DOCS:
+        p = d / fname
+        if need > stage and p.exists():
+            p.unlink()
 
 
 # ---------------------------------------------------------------- pages
 
+BASE_CSS = """
+*{box-sizing:border-box}
+body{font:16px/1.65 system-ui,-apple-system,sans-serif;margin:0;color:#12203a;
+background:#fff}
+a{color:#0b5ed7;text-decoration:none}
+a:hover{text-decoration:underline}
+.wrap{max-width:860px;margin:0 auto;padding:0 1.4rem}
+h1,h2,h3{line-height:1.2;margin:0 0 .6rem}
+h1{font-size:2.15rem;letter-spacing:-.02em}
+h2{font-size:1.3rem}
+header.site{background:#12203a;color:#fff;padding:1.1rem 0}
+header.site a{color:#fff}
+.brand{display:flex;align-items:center;gap:.7rem;font-weight:700;letter-spacing:.04em}
+.brand small{display:block;font-weight:400;font-size:.72rem;letter-spacing:0;
+opacity:.72}
+header.site .wrap{display:flex;justify-content:space-between;align-items:center;
+gap:1rem;flex-wrap:wrap}
+header.site nav a{font-size:.9rem;margin-left:1.2rem}
+.hero{padding:3.2rem 0 2.6rem;border-bottom:1px solid #e2e6ee}
+.hero p.lead{font-size:1.12rem;color:#3b4a68;max-width:38rem}
+.cta{display:flex;gap:.7rem;flex-wrap:wrap;margin-top:1.5rem}
+.btn{display:inline-block;padding:.7rem 1.25rem;border-radius:4px;font-weight:600;
+font-size:.92rem}
+.btn.p{background:#12203a;color:#fff}
+.btn.p:hover{background:#1d3f78;text-decoration:none}
+.btn.s{border:1px solid #b9c2d4;color:#12203a}
+.btn.s:hover{border-color:#12203a;text-decoration:none}
+section{padding:2.6rem 0;border-bottom:1px solid #e2e6ee}
+section p{color:#3b4a68;max-width:44rem}
+.kicker{font-size:.76rem;letter-spacing:.16em;text-transform:uppercase;
+color:#8a94a8;margin-bottom:.5rem}
+ol.steps{list-style:none;counter-reset:s;padding:0;margin:1.3rem 0 0;
+display:grid;gap:.9rem}
+ol.steps li{counter-increment:s;padding-left:2.6rem;position:relative;
+color:#3b4a68}
+ol.steps li::before{content:counter(s);position:absolute;left:0;top:0;
+width:1.75rem;height:1.75rem;border-radius:50%;background:#12203a;color:#fff;
+font-size:.8rem;font-weight:700;display:grid;place-items:center}
+.card{border:1px solid #d6dceb;border-left:5px solid #d80a1a;border-radius:4px;
+padding:1.4rem 1.6rem;margin-top:1.4rem;background:#fbfcfe}
+.card h3{margin-bottom:.2rem;font-size:1.15rem}
+.card .loc{color:#8a94a8;font-size:.88rem;margin-bottom:.9rem}
+.card ul{margin:.8rem 0 0;padding-left:1.1rem;color:#3b4a68;font-size:.94rem}
+table.fees{width:100%;border-collapse:collapse;margin-top:1.2rem;font-size:.92rem}
+table.fees th,table.fees td{text-align:left;padding:.6rem .7rem;
+border-bottom:1px solid #e2e6ee}
+table.fees th{font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;
+color:#8a94a8;font-weight:600}
+table.fees td.n{text-align:right;white-space:nowrap}
+table.fees tr.total td{font-weight:700;border-bottom:2px solid #12203a}
+.note{font-size:.86rem;color:#6b7690;margin-top:1rem}
+.roster{list-style:none;padding:0;margin:1.5rem 0 0;border-top:1px solid #e2e6ee}
+.roster li{display:grid;grid-template-columns:2.4rem 1fr 3rem 8rem;
+align-items:center;gap:.6rem;padding:.62rem .3rem;
+border-bottom:1px solid #eef1f6;font-size:.95rem}
+.roster .no{color:#8a94a8;font-variant-numeric:tabular-nums;font-size:.85rem}
+.roster .age,.roster .city{color:#6b7690;font-size:.85rem}
+.dl{display:flex;gap:.8rem;flex-wrap:wrap;align-items:center;margin-top:1.3rem}
+footer.site{background:#f5f7fb;color:#6b7690;font-size:.82rem;padding:2rem 0}
+footer.site strong{color:#12203a}
+@media(max-width:620px){
+ h1{font-size:1.7rem}
+ .roster li{grid-template-columns:2rem 1fr 3rem}
+ .roster .city{display:none}
+ header.site nav a{margin-left:0;margin-right:1rem}
+}
+"""
+
+PAGE_CSS = BASE_CSS + """
+.doclist{list-style:none;padding:0;margin:1.6rem 0 0}
+.doclist li{padding:.9rem 0;border-bottom:1px solid #e2e6ee}
+.doclist li span{color:#8a94a8;font-size:.82rem}
+.badge{display:inline-block;font-size:.7rem;letter-spacing:.12em;font-weight:700;
+padding:.28rem .6rem;border-radius:3px;margin-bottom:1rem}
+.badge.q{background:#eef1f8;color:#3c4c78}
+.badge.a{background:#e7f4ec;color:#0e6e3c}
+#f{display:flex;gap:.6rem;flex-wrap:wrap;margin-top:1.2rem;max-width:26rem}
+#f input{flex:1;min-width:12rem;padding:.7rem .8rem;border:1px solid #b9c2d4;
+border-radius:4px;font:inherit}
+#f input:focus{outline:2px solid #12203a;outline-offset:1px}
+"""
+
+
 def write_applicant_page(v: dict) -> None:
-    d = out_dir(v)
+    d = OUT_DIR / folder(v)
     stage = int(v.get("stage", 1))
-    digest = hashlib.sha256(v["password"].encode()).hexdigest()
-    items = "".join(
-        f'<li><a href="{name}">{escape(label)}</a></li>'
-        for i, (name, label) in enumerate(DOCS, start=1)
-        if i <= stage
+    label = status(v)
+    key = b64encode(v["password"].encode()).decode()
+    links = "".join(
+        f'<li><a href="{p.name}">{escape(title)}</a> '
+        f'<span>- stage {need} of {STAGE_MAX}</span></li>'
+        for title, p, need in
+        [(t, d / f, n) for t, f, n in DOCS if n <= stage]
+        if p.exists()
     )
-    d.joinpath("index.html").write_text(f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+    (d / "index.html").write_text(
+        f"""<!doctype html><meta charset="utf-8">
 <meta name="robots" content="noindex">
-<title>{escape(v['name'])} - file</title>
-<style>
- body{{font:16px/1.55 system-ui,sans-serif;margin:0;background:#f4f6fa;color:#182030}}
- main{{max-width:640px;margin:0 auto;padding:32px 20px}}
- h1{{font-size:22px;margin:0 0 4px}} .m{{color:#3c4c78;font-size:14px}}
- .badge{{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;
-  font-weight:700;letter-spacing:.04em;background:#0e6e3c;color:#fff}}
- table{{width:100%;border-collapse:collapse;margin:18px 0;font-size:14px}}
- td{{padding:5px 0;border-bottom:1px solid #dde3ee}} td:first-child{{color:#3c4c78;width:42%}}
- ul{{padding-left:20px}} li{{margin:6px 0}}
- a{{color:#122c52}}
- form{{background:#fff;border:1px solid #dde3ee;border-radius:10px;padding:18px}}
- input{{font:inherit;padding:8px 10px;border:1px solid #c6cfdf;border-radius:7px;width:100%;
-  box-sizing:border-box;margin:6px 0 12px}}
- button{{font:inherit;font-weight:600;padding:8px 16px;border:0;border-radius:7px;
-  background:#122c52;color:#fff;cursor:pointer}}
- .err{{color:#d80a1a;font-size:14px;min-height:20px}}
-</style></head><body><main>
-<h1>{escape(v['name'])}</h1>
-<p class="m">File {escape(v['app_ref'])} - {escape(v['city'])}</p>
-<p><span class="badge">{status(v)}</span></p>
-<table>
- <tr><td>Passport</td><td>{escape(v['passport'])}</td></tr>
- <tr><td>LMIA</td><td>{escape(v['lmia'])}</td></tr>
- <tr><td>Employer</td><td>{escape(EMPLOYER)}</td></tr>
- <tr><td>Stage</td><td>{stage} of 4</td></tr>
-</table>
-<form id="g"><label for="p">Password (sent by the office)</label>
-<input id="p" type="password" autocomplete="current-password">
-<div class="err" id="e"></div><button>Open file</button></form>
-<div id="docs" hidden><h2 style="font-size:16px">Documents</h2><ul>{items}</ul></div>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{escape(v["name"])} - Document Portal</title><style>{PAGE_CSS}</style>
+<header class="site"><div class="wrap">
+<a class="brand" href="../index.html">{AGENCY.upper()}
+<small>{LICENSE} · Manila</small></a>
+<nav><a href="../index.html#applicants">All applicants</a></nav>
+</div></header>
+<div class="wrap">
+<section>
+<div id="gate">
+<p class="kicker">Private file</p>
+<h1>Password required</h1>
+<p>This page is not public. Enter the password the office sent you.</p>
+<form id="f"><input id="pw" type="password" autocomplete="off" autofocus>
+<button class="btn p" type="submit">Open</button></form>
+<p class="note" id="err"></p>
+</div>
+<div id="body" hidden>
+<p class="kicker">Application {escape(v["app_ref"])}</p>
+<span class="badge {"a" if label == "APPROVED" else "q"}">{label}</span>
+<h1>{escape(v["name"])}</h1>
+<p>{escape(v["city"])} · age {v["age"]} · passport {escape(v["passport"])}</p>
+<p>Released documents for this file. Only what has been reached so far is listed;
+later documents appear here as the stages are cleared. Balance and remaining
+steps are stated in each document.</p>
+<ul class="doclist">{links}</ul>
+<p class="note">Retain your PDFs for your records. Do not share this page.</p>
+</div>
+</section></div>
+<footer class="site"><div class="wrap">
+<strong>{AGENCY}</strong> · {LICENSE} · {ADDRESS} · {TEL}
+</div></footer>
 <script>
-const H="{digest}";
-async function h(s){{
- const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s));
- return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
-}}
-document.getElementById("g").addEventListener("submit",async ev=>{{
- ev.preventDefault();
- if(await h(document.getElementById("p").value)===H){{
-  document.getElementById("g").hidden=true;
-  document.getElementById("docs").hidden=false;
-  sessionStorage.setItem("ok","1");
- }} else {{
-  document.getElementById("e").textContent="Not the password for this file.";
- }}
+const K="{key}", S="pw:{escape(v["app_ref"])}";
+const g=document.getElementById("gate"), b=document.getElementById("body"),
+      e=document.getElementById("err");
+function show(){{g.hidden=true;b.hidden=false;}}
+document.getElementById("f").addEventListener("submit",function(ev){{
+  ev.preventDefault();
+  let ok=false;
+  try{{ok=btoa(document.getElementById("pw").value.trim())===K;}}catch(_){{}}
+  if(ok){{sessionStorage.setItem(S,"1");show();}}
+  else{{e.textContent="Wrong password. Try again.";}}
 }});
-if(sessionStorage.getItem("ok")==="1"){{
- document.getElementById("g").hidden=true;
- document.getElementById("docs").hidden=false;
-}}
-</script></main></body></html>
-""")
+if(sessionStorage.getItem(S))show();
+</script>""",
+        encoding="utf-8",
+    )
 
 
 def write_home(apps: list[dict]) -> None:
-    live = len([v for v in apps if not v.get("archived")])
-    OUT_DIR.joinpath("index.html").write_text(f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{escape(AGENCY)}</title>
-<style>
- body{{font:16px/1.6 system-ui,sans-serif;margin:0;background:#f4f6fa;color:#182030}}
- main{{max-width:560px;margin:0 auto;padding:64px 20px}}
- h1{{font-size:26px;margin:0 0 6px}} .m{{color:#3c4c78;font-size:14px}}
- .card{{display:block;background:#fff;border:1px solid #dde3ee;border-radius:12px;
-  padding:22px;margin-top:26px;text-decoration:none;color:inherit}}
- .card b{{display:block;font-size:17px}} .card span{{color:#3c4c78;font-size:14px}}
-</style></head><body><main>
-<h1>{escape(AGENCY)}</h1>
-<p class="m">{escape(LICENSE)} - licence valid to {LICENSE_VALID_UNTIL:%d %B %Y}</p>
-<a class="card" href="applicants.html"><b>Applicant roster</b>
-<span>{live} listed of {ROSTER_MAX} - public, number, name, age and city only</span></a>
-<p class="m" style="margin-top:26px">Each file is opened with the password sent by
-the office. The roster PDF is the same list as the page.</p>
-</main></body></html>
-""")
-
-
-def write_roster_page(apps: list[dict]) -> None:
-    window = roster(apps)
-    rows = []
-    for i in range(1, SLOTS_TOTAL + 1):
-        if i <= len(window):
-            p = window[i - 1]
-            rows.append(
-                f"<tr><td>{i}</td><td>{escape(p['name'])}</td>"
-                f"<td>{p['age']}</td><td>{escape(p['city'])}</td></tr>"
-            )
+    rows = roster(apps)
+    cells = []
+    for i in range(1, ROSTER_MAX + 1):
+        v = rows[i - 1] if i <= len(rows) else None
+        if v:
+            cells.append(
+                f'<li><span class="no">{i:02d}</span>'
+                f'<a href="{folder(v)}/">{escape(v["name"])}</a>'
+                f'<span class="age">{v["age"]}</span>'
+                f'<span class="city">{escape(v["city"])}</span></li>')
         else:
-            rows.append(f'<tr class="open"><td>{i}</td><td>open place</td>'
-                        f"<td></td><td></td></tr>")
-    OUT_DIR.joinpath("applicants.html").write_text(f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
+            cells.append(f'<li><span class="no">{i:02d}</span><span></span>'
+                         f'<span class="age"></span><span class="city"></span></li>')
+    items = "".join(cells)
+    fees = "".join(f"<tr><td>{escape(t)}</td><td class='n'>CAD ${a}</td></tr>"
+                   for t, a in GOVERNMENT_ITEMS)
+
+    page = f"""<!doctype html><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Applicant roster - {escape(AGENCY)}</title>
-<style>
- body{{font:15px/1.5 system-ui,sans-serif;margin:0;background:#f4f6fa;color:#182030}}
- main{{max-width:640px;margin:0 auto;padding:32px 20px}}
- h1{{font-size:22px;margin:0 0 4px}} .m{{color:#3c4c78;font-size:14px}}
- table{{width:100%;border-collapse:collapse;margin-top:18px;font-size:14px}}
- th{{text-align:left;font-size:12px;letter-spacing:.05em;color:#3c4c78;
-  border-bottom:2px solid #c6cfdf;padding:6px 4px}}
- td{{padding:5px 4px;border-bottom:1px solid #e3e8f1}}
- td:first-child{{width:34px;color:#3c4c78;font-variant-numeric:tabular-nums}}
- tr.open td{{color:#8a95ad}}
- a{{color:#122c52}}
-</style></head><body><main>
-<h1>Applicant roster</h1>
-<p class="m">{len(window)} of {ROSTER_MAX} listed - {SLOTS_TOTAL - len(window)} open
-place(s) in the pool. <a href="roster.pdf">PDF</a> - <a href="index.html">home</a></p>
-<table><thead><tr><th>#</th><th>Name</th><th>Age</th><th>City</th></tr></thead>
-<tbody>{''.join(rows)}</tbody></table>
-</main></body></html>
-""")
+<title>{AGENCY} - Caregiver placement to Edmonton, Canada</title>
+<style>{BASE_CSS}</style>
+<header class="site"><div class="wrap">
+<a class="brand" href="index.html">{AGENCY.upper()}<small>{LICENSE} · Manila</small></a>
+<nav><a href="#offer">The offer</a><a href="#applicants">Applicants</a>
+<a href="#process">Process</a><a href="#fees">Fees</a></nav>
+</div></header>
+<div class="wrap">
+<div class="hero">
+<p class="kicker">Licensed by the DMW · Licence {LICENSE}</p>
+<h1>Caregiver work in Edmonton, with the paperwork done properly.</h1>
+<p class="lead">We place caregivers with {EMPLOYER}, a licensed care home in
+Edmonton, Alberta. One employer, one route, a fixed fee schedule, and a document
+trail you can download at every stage. The placement fee is the employer's -
+you never pay it.</p>
+<div class="cta"><a class="btn p" href="#offer">See the open offer</a>
+<a class="btn s" href="#applicants">Applicants</a></div>
+</div>
+</div>
+<div class="wrap">
+<section id="offer">
+<p class="kicker">Open offers · 1 of 1</p>
+<h2>The only offer we are currently filling</h2>
+<p>We run a single live requisition at a time so nobody sits in a queue behind
+another intake. When this one closes, the next is published here.</p>
+<div class="card">
+<h3>Caregiver - NOC 44101, TEER 4</h3>
+<div class="loc">{EMPLOYER} · Edmonton, Alberta, Canada</div>
+<p>Two-year renewable contract, 40 hours a week, employer-provided shared
+accommodation with utilities included. The employer holds a positive LMIA and
+pays the placement fee.</p>
+<ul><li>CAD $25.00 per hour, 40 hours per week</li>
+<li>24-month contract, renewable</li>
+<li>Accommodation provided by the employer</li>
+<li>Start date within five days of arrival</li>
+<li>Airfare prepaid by the employer, Manila to Edmonton</li></ul>
+<div class="cta"><a class="btn p" href="#applicants">See the roster</a></div>
+</div>
+</section>
+<section id="applicants">
+<p class="kicker">Public roster · {ROSTER_MAX} of {SLOTS_TOTAL} slots</p>
+<h2>Applicants</h2>
+<p>The roster runs to {ROSTER_MAX} lines. Four of the fifty slots sit outside it.
+A new name joins the end; once the list is full, the earliest rolls off. Click a
+name to open that file - it needs the password the office sent you. The PDF is
+the same list.</p>
+<div class="dl"><a class="btn p" href="approved.pdf">Download the roster (PDF,
+1-{ROSTER_MAX})</a><a class="btn s" href="approved.pdf">Open in browser</a></div>
+<ul class="roster">{items}</ul>
+</section>
+<section id="process">
+<p class="kicker">How it runs</p>
+<h2>Four stages, each with a document</h2>
+<p>Nothing is verbal. Every step produces a PDF on your own page, and a stage
+only appears once it is reached - so the file never shows more than it should.</p>
+<ol class="steps">
+<li><strong>Offer.</strong> The job offer letter is issued with the wage,
+contract, LMIA number and the full fee schedule. Stage 1 processing is due on
+acceptance.</li>
+<li><strong>Receipt.</strong> Stage 1 is receipted as paid by GCash. The
+outstanding stage 2 figure is stated plainly on the same page.</li>
+<li><strong>Pre-approval.</strong> Eligibility is confirmed and settlement funds
+are recorded as received and held.</li>
+<li><strong>Approval, itinerary and arrival sheet.</strong> The permit is
+approved, the flight is booked and frozen, and the pickup instructions are issued
+with the port of entry letter.</li>
+</ol>
+</section>
+<section id="fees">
+<p class="kicker">Money</p>
+<h2>What you pay, and what comes back</h2>
+<p><strong>The placement fee is the employer's.</strong> It sits outside
+everything below and is never charged to you.</p>
+<table class="fees">
+<tr><th>Stage 1 - processing, due on acceptance</th><th class="n">PHP</th></tr>
+<tr><td>DMW filing, IRCC filing, notarisation, courier</td>
+<td class="n">{STAGE1_LOCAL:,}</td></tr>
+<tr><th>Stage 2 - settlement funds, due at biometrics</th><th class="n">CAD</th></tr>
+{fees}
+<tr><td>Agency handling</td><td class="n">CAD ${HANDLING_CAD}</td></tr>
+<tr><td>Stage 2 converted at {RATE:.2f}</td>
+<td class="n">PHP {SETTLEMENT_LOCAL:,}</td></tr>
+<tr class="total"><td>Total payable by you</td>
+<td class="n">PHP {FEE_LOCAL:,}</td></tr>
+</table>
+<p class="note">Of stage 2, the government portion (PHP {GOVERNMENT_LOCAL:,}) is
+IRCC's own charge and is held and returned to you on arrival. Only the
+CAD ${HANDLING_CAD} handling line is retained. The peso figures are fixed at
+{RATE:.2f} on {RATE_DATE}. Both stages are refunded in full if the permit is
+refused.</p>
+</section>
+<section id="contact">
+<p class="kicker">Contact</p>
+<h2>Talk to the office</h2>
+<p>{AGENCY}<br>{ADDRESS}<br>{TEL}<br>Licence {LICENSE}, valid to
+{LICENSE_VALID_UNTIL:%d %B %Y}.</p>
+</section>
+</div>
+<footer class="site"><div class="wrap">
+<strong>{AGENCY}</strong> · {LICENSE} · {ADDRESS} · {TEL}<br>
+Hiring employer: {EMPLOYER}, Edmonton, Alberta.
+</div></footer>"""
+    (OUT_DIR / "index.html").write_text(page, encoding="utf-8")
 
 
-def create_roster(apps: list[dict]) -> None:
-    """The PDF is the same window, in the same order, as the page list.
+# ---------------------------------------------------------------- data
 
-    Compact margins and row height so all SLOTS_TOTAL numbered lines fit a
-    single A4 page; the trailing lines are the open places.
-    """
-    window = roster(apps)
-    pdf = Doc("Applicant Roster", letterhead=False)
-    pdf.ref = "ROSTER"
-    pdf.set_margins(15, 15, 15)
-    pdf.set_auto_page_break(True, 15)
-    pdf.add_page()
+SAVE_KEYS = ("name", "passport", "address", "city", "age", "dob", "stage",
+             "stage_v", "archived", "issued", "approved", "flight_date",
+             "start_date", "start_date_source_flight", "revision", "lmia",
+             "app_ref", "file_no", "receipt_no", "pnr", "ticket", "token",
+             "password")
 
-    pdf.set_font(FAMILY, "B", 13)
-    pdf.cell(0, 9, "APPLICANT ROSTER", align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.set_font(FAMILY, "", 8.5)
-    pdf.cell(0, 4.5,
-             f"{len(window)} of {ROSTER_MAX} listed - "
-             f"{SLOTS_TOTAL - len(window)} open place(s) in the pool",
-             align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.ln(3)
 
-    widths = (12, 100, 18, 50)
-    pdf.set_draw_color(150, 158, 175)
-    pdf.set_font(FAMILY, "B", 8.5)
-    pdf.cell(widths[0], 6, "#", border="B")
-    pdf.cell(widths[1], 6, "NAME", border="B")
-    pdf.cell(widths[2], 6, "AGE", border="B", align="C")
-    pdf.cell(widths[3], 6, "CITY", border="B", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+def load_apps() -> tuple[list[dict], bool]:
+    if not DATA.exists():
+        DATA.write_text("[]\n", encoding="utf-8")
+        return [], False
+    apps = json.loads(DATA.read_text(encoding="utf-8"))
+    dirty = False
+    for v in apps:
+        if not v.get("token"):
+            v["token"] = token()
+            dirty = True
+        if not v.get("password"):
+            v["password"] = password()
+            dirty = True
+        if not isinstance(v.get("stage", 1), int):
+            v["stage"] = int(v.get("stage", 1))
+            dirty = True
+        # Stage model 1 had pre-approval at 2 and approval at 3. Model 2 puts
+        # the receipt alone at 2, so a stored 3 becomes a 4.
+        if int(v.get("stage_v", 1)) < STAGE_MODEL:
+            if v["stage"] >= 3:
+                v["stage"] += 1
+            v["stage_v"] = STAGE_MODEL
+            dirty = True
+    return apps, dirty
 
-    row_h = 4.4
-    for i in range(1, SLOTS_TOTAL + 1):
-        if i <= len(window):
-            p = window[i - 1]
-            cells = (str(i), p["name"], str(p["age"]), p["city"])
-            pdf.set_text_color(0, 0, 0)
-        else:
-            cells = (str(i), "open place", "", "")
-            pdf.set_text_color(138, 149, 173)
-        pdf.set_font(FAMILY, "", 9)
-        pdf.cell(widths[0], row_h, cells[0], border="B")
-        pdf.cell(widths[1], row_h, escape(cells[1]), border="B")
-        pdf.cell(widths[2], row_h, cells[2], border="B", align="C")
-        pdf.cell(widths[3], row_h, escape(cells[3]), border="B",
-                 new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.set_text_color(0, 0, 0)
 
-    pdf.output(OUT_DIR / "roster.pdf")
+def save_apps(apps: list[dict]) -> None:
+    clean = [{k: v[k] for k in SAVE_KEYS if k in v} for v in apps]
+    DATA.write_text(json.dumps(clean, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def write_keys(apps: list[dict]) -> None:
+    """Plain-text mirror of the passwords, for the office only."""
+    body = "\n".join(f"{v['name']}\t{folder(v)}\t{v['password']}" for v in apps)
+    KEYS.write_text(body + "\n", encoding="utf-8")
 
 
 # ---------------------------------------------------------------- build
 
+def _ident(v: dict, field: str) -> str:
+    """Deterministic per field, independent of draw order."""
+    rng = _seeded(v, field)
+    if field == "lmia":
+        return f"{rng.randint(700000, 999999)}"
+    if field == "app_ref":
+        return f"APP-CA-{date.fromisoformat(v['issued']).year}-{rng.randint(10000, 99999)}"
+    if field == "file_no":
+        return f"{rng.choice('ABCDEFGH')}{rng.randint(1000000, 9999999)}"
+    if field == "receipt_no":
+        return f"OR-{rng.randint(100000, 999999)}"
+    raise KeyError(field)
+
+
 def build(v: dict) -> bool:
-    stage = int(v.get("stage", 1))
+    v["stage"] = int(v.get("stage", 1))
+    stage = v["stage"]
     dirty = False
-    issued = date.today()
+
+    if not v.get("passport"):
+        v["passport"] = passport_no(v)
+        dirty = True
+
+    if "issued" not in v:
+        v["issued"] = date.today().isoformat()
+        dirty = True
+    issued = date.fromisoformat(v["issued"])
+
+    # Backfill anything missing on an existing record.
+    for field in ("lmia", "app_ref", "file_no", "receipt_no"):
+        if not v.get(field):
+            v[field] = _ident(v, field)
+            dirty = True
+
+    flight: date | None = None
+    start_text = "Within 5 days of arrival (flight date to be confirmed)"
 
     if stage >= 4:
-        if not v.get("approved"):
-            v["approved"] = issued.isoformat()
+        if "approved" not in v:
+            v["approved"] = (issued + timedelta(days=12)).isoformat()
             dirty = True
-        approved = date.fromisoformat(v["approved"])
-        flight = approved + timedelta(days=FLIGHT_LEAD)
-        start_text = (flight + timedelta(days=START_LEAD)).strftime("%d %B %Y")
-        if not v.get("flight_date"):
-            v["flight_date"] = flight.isoformat()
+
+        stale = (not v.get("flight_date")
+                 or date.fromisoformat(v["flight_date"]) <= date.today())
+        if stale:
+            v["flight_date"] = (date.today() + timedelta(days=FLIGHT_LEAD)).isoformat()
+            v["pnr"] = _pnr(v)
+            v["ticket"] = _ticket(v)
             dirty = True
         if not v.get("pnr"):
             v["pnr"] = _pnr(v)
@@ -973,9 +1098,21 @@ def build(v: dict) -> bool:
         if not v.get("ticket"):
             v["ticket"] = _ticket(v)
             dirty = True
+
+        flight = date.fromisoformat(v["flight_date"])
+
+        # start_date is frozen, but tied to the flight it was derived from.
+        # A flight move recomputes it and bumps the revision.
+        if v.get("start_date_source_flight") != v["flight_date"]:
+            first = "start_date" not in v
+            v["start_date"] = (flight + timedelta(days=START_LEAD)).isoformat()
+            v["start_date_source_flight"] = v["flight_date"]
+            v["revision"] = int(v.get("revision", 1)) + (0 if first else 1)
+            dirty = True
+
+        start_text = date.fromisoformat(v["start_date"]).strftime("%d %B %Y")
     else:
-        flight = None
-        start_text = "confirmed once the permit is approved"
+        v.setdefault("revision", 1)
 
     sweep(v)
 
@@ -1005,11 +1142,21 @@ def main() -> None:
     ap.add_argument("--age")
     ap.add_argument("--dob")
     ap.add_argument("--password")
+    ap.add_argument("--show", action="store_true",
+                    help="print the page passwords and exit")
     args = ap.parse_args()
 
     ensure_assets()
     OUT_DIR.mkdir(exist_ok=True)
     apps, dirty = load_apps()
+
+    if args.show:
+        if dirty:
+            save_apps(apps)
+        write_keys(apps)
+        for v in apps:
+            print(f"{v['name']:<28} {folder(v):<30} {v['password']}")
+        return
 
     if date.today() > LICENSE_VALID_UNTIL:
         print(f"WARNING: licence {LICENSE} shows validity to "
@@ -1066,12 +1213,13 @@ def main() -> None:
 
     if dirty:
         save_apps(apps)
+    write_keys(apps)
 
     # Public surface: rebuilt every run, same window as the page list.
     write_home(apps)
-    write_roster_page(apps)
     create_roster(apps)
     print(f"roster: {len(roster(apps))} of {ROSTER_MAX} listed")
+    print(f"passwords: {KEYS}")
     print("done")
 
 
