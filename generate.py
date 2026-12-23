@@ -395,11 +395,20 @@ def create_receipt(v: dict, day: date) -> None:
     pdf.h1("ACKNOWLEDGEMENT RECEIPT", 14)
     pdf.sub("Stage 1 of 2 - processing")
 
+    # Cleared before any figure appears, so the amount below cannot be read
+    # as a placement fee.
+    pdf.set_font(FAMILY, "B", 10)
+    pdf.multi_cell(0, 5.5,
+                   "PLACEMENT FEE: paid by the employer. Not part of the amount "
+                   "below, and not charged to you.",
+                   new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(4)
+
     pdf.kv("DATE", day.strftime("%d %B %Y"))
     pdf.kv("RECEIVED FROM", v["name"])
     pdf.kv("PASSPORT NO.", v["passport"])
     pdf.kv("APPLICATION REF.", v["app_ref"])
-    pdf.kv("PARTICULARS", "Stage 1, processing - DMW filing, IRCC filing, "
+    pdf.kv("PARTICULARS", "Processing (stage 1 of 2) - DMW filing, IRCC filing, "
                           "notarisation, courier")
     pdf.kv("AMOUNT", f"PHP {STAGE1_LOCAL:,.2f}")
     pdf.kv("MODE", "GCash")
@@ -408,13 +417,6 @@ def create_receipt(v: dict, day: date) -> None:
     pdf.para(
         f"Received in full the stage 1 amount of PHP {STAGE1_LOCAL:,.2f}. "
         "Stage 1 is settled; nothing further is due on it."
-    )
-    pdf.ln(2)
-
-    pdf.head("THE PLACEMENT FEE")
-    pdf.para(
-        "The placement fee for this job is paid by the employer. It is not part of "
-        "the amounts on this receipt and is not charged to you."
     )
     pdf.ln(2)
 
