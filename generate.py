@@ -7,8 +7,8 @@ Add an applicant locally:
       --address "44 Burgos St., Bacolod City 6100" --city Bacolod \
       --age 29 --dob "08 June 1997"
 
-This file is laid out in four parts so it can be pasted in chunks. Join them in
-order into one file; part 1 starts the module, part 4 ends it.
+This file is laid out in three parts so it can be pasted in chunks. Join them
+in order into one file; part 1 starts the module, part 3 ends it.
 
 Stages: 1 offer. 2 receipt. 3 pre-approval. 4 approval, itinerary and arrival
 sheet, and the flight is frozen. Documents above the current stage are deleted
@@ -16,9 +16,10 @@ on rebuild, so a guessable filename can't leak a later stage.
 Set "archived": true to drop someone off the roster while keeping their page.
 
 The public roster is a fixed 46 numbered lines out of 50 slots, so the open
-place is always visible. A new applicant enters at the tail and the earliest
-falls off once the list is full. The link list on the page is the same window in
-the same order.
+place is always visible. It lives on its own page (applicants.html); the home
+page only links to it. A new applicant enters at the tail and the earliest
+falls off once the list is full. The link list on the page is the same window
+in the same order, and the PDF is that same window.
 
 Each applicant's own page sits behind a password generated at intake and printed
 to the console so the office can send it. The roster is public and shows nothing
@@ -204,7 +205,8 @@ def ensure_assets() -> None:
     if not SIG2.exists():
         make_signature(SIG2, 19)
 
-  # ---------------------------------------------------------------- helpers
+
+# ---------------------------------------------------------------- helpers
 
 def slug(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "_", name).strip("_") or "applicant"
@@ -251,9 +253,20 @@ def _ticket(v: dict) -> str:
 
 
 def roster(apps: list[dict]) -> list[dict]:
-    """The public window: live applicants only, newest last, capped."""
-    live = [v for v in apps if not v.get("archived")]
-    return live[-ROSTER_MAX:]
+    """The public window: live applicants only, newest last, capped at 46.
+
+    Ordered by intake date, then by position in the file, so whoever was added
+    last is always the most recent line - even if the JSON was edited by hand.
+    Once the window is full, the entry at position 01 rolls off and the new
+    name lands at 46.
+    """
+    live = [
+        (v.get("issued", ""), i, v)
+        for i, v in enumerate(apps)
+        if not v.get("archived")
+    ]
+    live.sort(key=lambda row: (row[0], row[1]))
+    return [v for _, _, v in live][-ROSTER_MAX:]
 
 
 def status(v: dict) -> str:
@@ -427,7 +440,6 @@ def create_job_offer(v: dict, day: date, start_text: str) -> None:
     pdf.sign_block("Maria Reyes", "HR Coordinator")
     pdf.output(d / "1_job_offer.pdf")
 
-
 def create_receipt(v: dict, day: date) -> None:
     d = out_dir(v)
     pdf = Doc("Payment Receipt")
@@ -479,6 +491,7 @@ def create_receipt(v: dict, day: date) -> None:
 
     pdf.sign_block("Maria Reyes", "HR Coordinator")
     pdf.output(d / "2_receipt.pdf")
+
 
 def create_preapproval(v: dict, day: date) -> None:
     d = out_dir(v)
@@ -715,6 +728,7 @@ def sweep(v: dict) -> None:
         if need > stage and p.exists():
             p.unlink()
 
+
 # ---------------------------------------------------------------- pages
 
 BASE_CSS = """
@@ -768,19 +782,25 @@ color:#8a94a8;font-weight:600}
 table.fees td.n{text-align:right;white-space:nowrap}
 table.fees tr.total td{font-weight:700;border-bottom:2px solid #12203a}
 .note{font-size:.86rem;color:#6b7690;margin-top:1rem}
-.roster{list-style:none;padding:0;margin:1.5rem 0 0;border-top:1px solid #e2e6ee}
-.roster li{display:grid;grid-template-columns:2.4rem 1fr 3rem 8rem;
-align-items:center;gap:.6rem;padding:.62rem .3rem;
-border-bottom:1px solid #eef1f6;font-size:.95rem}
-.roster .no{color:#8a94a8;font-variant-numeric:tabular-nums;font-size:.85rem}
-.roster .age,.roster .city{color:#6b7690;font-size:.85rem}
 .dl{display:flex;gap:.8rem;flex-wrap:wrap;align-items:center;margin-top:1.3rem}
 footer.site{background:#f5f7fb;color:#6b7690;font-size:.82rem;padding:2rem 0}
 footer.site strong{color:#12203a}
+table.roster-table{width:100%;border-collapse:collapse;margin-top:1.5rem;
+font-size:.95rem}
+table.roster-table th,table.roster-table td{text-align:left;padding:.62rem .7rem;
+border-bottom:1px solid #eef1f6}
+table.roster-table th{font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;
+color:#8a94a8;font-weight:600;border-bottom:2px solid #d6dceb}
+table.roster-table th.no,table.roster-table td.no{width:2.6rem}
+table.roster-table td.no{color:#8a94a8;font-variant-numeric:tabular-nums;
+font-size:.85rem}
+table.roster-table th.age,table.roster-table td.age{width:3.5rem}
+table.roster-table th.city,table.roster-table td.city{width:11rem}
+table.roster-table td.age,table.roster-table td.city{color:#6b7690;font-size:.85rem}
+table.roster-table tr.empty td{color:#c3cad8}
 @media(max-width:620px){
  h1{font-size:1.7rem}
- .roster li{grid-template-columns:2rem 1fr 3rem}
- .roster .city{display:none}
+ table.roster-table th.city,table.roster-table td.city{display:none}
  header.site nav a{margin-left:0;margin-right:1rem}
 }
 """
@@ -798,7 +818,6 @@ padding:.28rem .6rem;border-radius:3px;margin-bottom:1rem}
 border-radius:4px;font:inherit}
 #f input:focus{outline:2px solid #12203a;outline-offset:1px}
 """
-
 
 def write_applicant_page(v: dict) -> None:
     d = OUT_DIR / folder(v)
@@ -820,7 +839,7 @@ def write_applicant_page(v: dict) -> None:
 <header class="site"><div class="wrap">
 <a class="brand" href="../index.html">{AGENCY.upper()}
 <small>{LICENSE} · Manila</small></a>
-<nav><a href="../index.html#applicants">All applicants</a></nav>
+<nav><a href="../applicants.html">All applicants</a></nav>
 </div></header>
 <div class="wrap">
 <section>
@@ -865,23 +884,62 @@ if(sessionStorage.getItem(S))show();
     )
 
 
-def write_home(apps: list[dict]) -> None:
+def write_roster_page(apps: list[dict]) -> None:
+    """Public roster page: fixed 46 numbered rows, names linked to their file."""
     rows = roster(apps)
-    cells = []
+    body = []
     for i in range(1, ROSTER_MAX + 1):
         v = rows[i - 1] if i <= len(rows) else None
         if v:
-            cells.append(
-                f'<li><span class="no">{i:02d}</span>'
-                f'<a href="{folder(v)}/">{escape(v["name"])}</a>'
-                f'<span class="age">{v["age"]}</span>'
-                f'<span class="city">{escape(v["city"])}</span></li>'
+            body.append(
+                f'<tr><td class="no">{i:02d}</td>'
+                f'<td><a href="{folder(v)}/">{escape(v["name"])}</a></td>'
+                f'<td class="age">{v["age"]}</td>'
+                f'<td class="city">{escape(v["city"])}</td></tr>'
             )
         else:
-            cells.append(f'<li><span class="no">{i:02d}</span><span></span>'
-                         f'<span class="age"></span><span class="city"></span></li>')
-    items = "".join(cells)
+            body.append(
+                f'<tr class="empty"><td class="no">{i:02d}</td><td>&nbsp;</td>'
+                f'<td class="age"></td><td class="city"></td></tr>'
+            )
+    items = "".join(body)
 
+    (OUT_DIR / "applicants.html").write_text(
+        f"""<!doctype html><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Applicants - {AGENCY}</title>
+<style>{BASE_CSS}</style>
+<header class="site"><div class="wrap">
+<a class="brand" href="index.html">{AGENCY.upper()}
+<small>{LICENSE} · Manila</small></a>
+<nav><a href="index.html#offer">The offer</a>
+<a href="index.html#process">Process</a><a href="index.html#fees">Fees</a></nav>
+</div></header>
+
+<div class="wrap">
+<section>
+<p class="kicker">Public roster · {ROSTER_MAX} of {SLOTS_TOTAL} slots</p>
+<h1>Applicants</h1>
+<div class="dl">
+<a class="btn p" href="approved.pdf">Download the roster (PDF, 1-{ROSTER_MAX})</a>
+<a class="btn s" href="approved.pdf">Open in browser</a>
+</div>
+<table class="roster-table">
+<thead><tr><th class="no">#</th><th>Name</th><th class="age">Age</th>
+<th class="city">City</th></tr></thead>
+<tbody>{items}</tbody>
+</table>
+</section>
+</div>
+
+<footer class="site"><div class="wrap">
+<strong>{AGENCY}</strong> · {LICENSE} · {ADDRESS} · {TEL}
+</div></footer>""",
+        encoding="utf-8",
+    )
+
+
+def write_home(apps: list[dict]) -> None:
     fee_rows = "".join(
         f"<tr><td>{escape(title)}</td><td class='n'>CAD ${amount}</td></tr>"
         for title, amount in GOVERNMENT_ITEMS
@@ -898,7 +956,7 @@ documented payment stages, and a public applicant roster.">
 <header class="site"><div class="wrap">
 <a class="brand" href="index.html">{AGENCY.upper()}
 <small>{LICENSE} · Manila</small></a>
-<nav><a href="#offer">The offer</a><a href="#applicants">Applicants</a>
+<nav><a href="#offer">The offer</a><a href="applicants.html">Applicants</a>
 <a href="#process">Process</a><a href="#fees">Fees</a></nav>
 </div></header>
 
@@ -912,7 +970,7 @@ document trail you can download at every stage. The placement fee is the
 employer's - you never pay it.</p>
 <div class="cta">
 <a class="btn p" href="#offer">See the open offer</a>
-<a class="btn s" href="#applicants">Applicants</a>
+<a class="btn s" href="applicants.html">Applicants</a>
 </div>
 </div>
 </div>
@@ -936,22 +994,19 @@ pays the placement fee.</p>
 <li>Start date within five days of arrival</li>
 <li>Airfare prepaid by the employer, Manila to Edmonton</li>
 </ul>
-<div class="cta"><a class="btn p" href="#applicants">See the roster</a></div>
+<div class="cta"><a class="btn p" href="applicants.html">See the roster</a></div>
 </div>
 </section>
 
 <section id="applicants">
 <p class="kicker">Public roster · {ROSTER_MAX} of {SLOTS_TOTAL} slots</p>
 <h2>Applicants</h2>
-<p>The roster runs to {ROSTER_MAX} lines. Four of the fifty slots sit outside
-it. A new name joins the end of the list; once it is full, the earliest rolls
-off. Click a name to open that file - it needs the password the office sent
-you. The PDF is the same list.</p>
+<p>The roster has its own page, {ROSTER_MAX} numbered lines. A new name joins at
+the end; once it is full, the earliest rolls off.</p>
 <div class="dl">
-<a class="btn p" href="approved.pdf">Download the roster (PDF, 1-{ROSTER_MAX})</a>
-<a class="btn s" href="approved.pdf">Open in browser</a>
+<a class="btn p" href="applicants.html">View the roster</a>
+<a class="btn s" href="approved.pdf">Download the roster (PDF)</a>
 </div>
-<ul class="roster">{items}</ul>
 </section>
 
 <section id="process">
@@ -1219,6 +1274,7 @@ def main() -> None:
 
     # Public surface: rebuilt every run, same window as the page list.
     write_home(apps)
+    write_roster_page(apps)
     create_roster(apps)
     print(f"roster: {len(roster(apps))} of {ROSTER_MAX} listed")
     print("done")
