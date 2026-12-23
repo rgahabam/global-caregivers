@@ -204,7 +204,7 @@ def ensure_assets() -> None:
     if not SIG2.exists():
         make_signature(SIG2, 19)
 
-    # ---------------------------------------------------------------- helpers
+  # ---------------------------------------------------------------- helpers
 
 def slug(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "_", name).strip("_") or "applicant"
@@ -715,7 +715,7 @@ def sweep(v: dict) -> None:
         if need > stage and p.exists():
             p.unlink()
 
-      # ---------------------------------------------------------------- pages
+# ---------------------------------------------------------------- pages
 
 BASE_CSS = """
 *{box-sizing:border-box}
@@ -1218,7 +1218,11 @@ def main() -> None:
         save_apps(apps)
 
     # Public surface: rebuilt every run, same window as the page list.
-    write_home(
-    first_argument,
-    second_argument
-)   # <- this is what's missing
+    write_home(apps)
+    create_roster(apps)
+    print(f"roster: {len(roster(apps))} of {ROSTER_MAX} listed")
+    print("done")
+
+
+if __name__ == "__main__":
+    main()
