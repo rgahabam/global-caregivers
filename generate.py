@@ -15,11 +15,14 @@ sheet, and the flight is frozen. Documents above the current stage are deleted
 on rebuild, so a guessable filename can't leak a later stage.
 Set "archived": true to drop someone off the roster while keeping their page.
 
-Roster status is two-state. Everyone with an open file is QUALIFIED from the
-offer through pre-approval; the label flips to APPROVED once the decision
-issues at stage 4. The public roster is numbered 1 to ROSTER_MAX and rolls - a
-new applicant enters at the tail and the earliest entry falls off once the list
-is full. The link list on the page is the same window in the same order.
+The public roster is a fixed 46 numbered lines out of 50 slots, so the open
+place is always visible. A new applicant enters at the tail and the earliest
+falls off once the list is full. The link list on the page is the same window in
+the same order.
+
+Each applicant's own page sits behind a password generated at intake and printed
+to the console so the office can send it. The roster is public and shows nothing
+but number, name, age and city.
 
 The placement fee is the employer's. The worker pays processing (stage 1) and
 IRCC's own charges (stage 2), which are held and returned on arrival. Only the
@@ -39,6 +42,7 @@ import math
 import random
 import re
 import secrets
+from base64 import b64encode
 from datetime import date, datetime, timedelta
 from html import escape
 from pathlib import Path
@@ -101,9 +105,11 @@ START_LEAD = 5
 
 STAGE_MODEL = 2
 
-# The public roster is capped. Newest entry joins the tail, the earliest falls
-# off. The page list and the PDF are always the same window.
+# The roster is a fixed block of lines inside a larger pool of slots. Newest
+# entry joins the tail, the earliest falls off. The page list and the PDF are
+# always the same window.
 ROSTER_MAX = 46
+SLOTS_TOTAL = 50
 
 # The decision stage is the gate for the stronger label.
 STATUS_STAGE = 4
@@ -116,6 +122,7 @@ MUTED = (60, 76, 120, 255)
 
 PASSPORT_RE = re.compile(r"^[A-Z][0-9]{7}[A-Z]$")
 TOKEN_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789"
+PASSWORD_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789"
 
 PICKUP_NAME = "R. Villanueva"
 PICKUP_ROLE = "Settlement Officer, Northern Pines Care Home"
@@ -197,7 +204,7 @@ def ensure_assets() -> None:
     if not SIG2.exists():
         make_signature(SIG2, 19)
 
-  # ---------------------------------------------------------------- helpers
+    # ---------------------------------------------------------------- helpers
 
 def slug(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "_", name).strip("_") or "applicant"
@@ -205,6 +212,11 @@ def slug(name: str) -> str:
 
 def token() -> str:
     return "".join(secrets.choice(TOKEN_ALPHABET) for _ in range(5))
+
+
+def password() -> str:
+    """Per-applicant page password. Sent by the office, never printed on a page."""
+    return "".join(secrets.choice(PASSWORD_ALPHABET) for _ in range(10))
 
 
 def folder(v: dict) -> str:
@@ -644,17 +656,15 @@ def create_arrival(v: dict, flight: date) -> None:
 
 
 def create_roster(apps: list[dict]) -> None:
-    """Public numbered roster. Rolls at ROSTER_MAX; earliest entry falls off."""
+    """Public numbered roster. Always ROSTER_MAX lines so open slots stay visible."""
     rows = roster(apps)
-    pdf = Doc("Qualified Applicants")
-    pdf.ref = f"ROSTER-{len(rows):02d}"
+    pdf = Doc("Applicants")
+    pdf.ref = "ROSTER"
     pdf.add_page()
-    pdf.h1("QUALIFIED APPLICANTS", 13)
-    pdf.sub(f"Caregiver - {EMPLOYER}, Edmonton  |  {len(rows)} of {ROSTER_MAX} listed  |  "
-            f"Updated {date.today():%d %B %Y}")
+    pdf.h1("APPLICANTS", 13)
 
-    widths = (12, 66, 12, 42, 38)
-    heads = ("#", "NAME", "AGE", "CITY", "STATUS")
+    widths = (14, 86, 18, 52)
+    heads = ("#", "NAME", "AGE", "CITY")
     pdf.set_font(FAMILY, "B", 8)
     pdf.set_fill_color(NAVY[0], NAVY[1], NAVY[2])
     pdf.set_text_color(255, 255, 255)
@@ -662,41 +672,19 @@ def create_roster(apps: list[dict]) -> None:
         pdf.cell(w, 6, label, fill=True, align="C" if label != "NAME" else "L")
     pdf.ln(6)
     pdf.set_text_color(0, 0, 0)
+    pdf.set_font(FAMILY, "", 8.5)
 
-    if not rows:
-        pdf.set_font(FAMILY, "", 9)
-        pdf.cell(0, 8, "No applicants on the roster yet.", new_x=XPos.LMARGIN,
-                 new_y=YPos.NEXT)
-    else:
-        for i, v in enumerate(rows, 1):
-            fill = i % 2 == 0
-            pdf.set_fill_color(240, 242, 246) if fill else pdf.set_fill_color(255, 255, 255)
-            pdf.set_font(FAMILY, "", 8.5)
-            pdf.cell(widths[0], 4.4, f"{i:02d}", fill=True, align="C")
-            pdf.cell(widths[1], 4.4, v["name"][:36], fill=True)
-            pdf.cell(widths[2], 4.4, str(v["age"]), fill=True, align="C")
-            pdf.cell(widths[3], 4.4, v["city"][:22], fill=True)
-            label = status(v)
-            ink = GREEN if label == "APPROVED" else MUTED
-            pdf.set_font(FAMILY, "B", 7.5)
-            pdf.set_text_color(ink[0], ink[1], ink[2])
-            pdf.cell(widths[4], 4.4, label, fill=True, align="C")
-            pdf.set_text_color(0, 0, 0)
-            pdf.ln(4.4)
-
-    pdf.ln(5)
-    pdf.set_font(FAMILY, "", 7.5)
-    pdf.set_text_color(110, 110, 110)
-    pdf.multi_cell(0, 4.5,
-                   "Roster is capped at 46 entries and rolls: the newest applicant is "
-                   "added at the tail and the earliest entry is removed once the list "
-                   "is full. Qualified means the offer has been issued and the file is "
-                   "open; approved means the decision has issued. Each applicant's own "
-                   "page carries the documents at their current stage.",
-                   new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.set_text_color(0, 0, 0)
+    for i in range(1, ROSTER_MAX + 1):
+        v = rows[i - 1] if i <= len(rows) else None
+        pdf.set_fill_color(240, 242, 246) if i % 2 == 0 else pdf.set_fill_color(255, 255, 255)
+        pdf.cell(widths[0], 4.4, f"{i:02d}", fill=True, align="C")
+        pdf.cell(widths[1], 4.4, v["name"][:40] if v else "", fill=True)
+        pdf.cell(widths[2], 4.4, str(v["age"]) if v else "", fill=True, align="C")
+        pdf.cell(widths[3], 4.4, v["city"][:26] if v else "", fill=True)
+        pdf.ln(4.4)
 
     pdf.output(OUT_DIR / "approved.pdf")
+
 
 DOCS = [
     ("Job offer letter", "1_job_offer.pdf", 1),
@@ -727,7 +715,7 @@ def sweep(v: dict) -> None:
         if need > stage and p.exists():
             p.unlink()
 
-# ---------------------------------------------------------------- pages
+      # ---------------------------------------------------------------- pages
 
 BASE_CSS = """
 *{box-sizing:border-box}
@@ -760,12 +748,6 @@ section{padding:2.6rem 0;border-bottom:1px solid #e2e6ee}
 section p{color:#3b4a68;max-width:44rem}
 .kicker{font-size:.76rem;letter-spacing:.16em;text-transform:uppercase;
 color:#8a94a8;margin-bottom:.5rem}
-dl.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));
-gap:1px;background:#e2e6ee;border:1px solid #e2e6ee;margin:1.4rem 0 0}
-dl.facts div{background:#fbfcfe;padding:.85rem 1rem}
-dl.facts dt{font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;
-color:#8a94a8}
-dl.facts dd{margin:.25rem 0 0;font-weight:600;font-size:.95rem}
 ol.steps{list-style:none;counter-reset:s;padding:0;margin:1.3rem 0 0;
 display:grid;gap:.9rem}
 ol.steps li{counter-increment:s;padding-left:2.6rem;position:relative;
@@ -787,21 +769,18 @@ table.fees td.n{text-align:right;white-space:nowrap}
 table.fees tr.total td{font-weight:700;border-bottom:2px solid #12203a}
 .note{font-size:.86rem;color:#6b7690;margin-top:1rem}
 .roster{list-style:none;padding:0;margin:1.5rem 0 0;border-top:1px solid #e2e6ee}
-.roster li{display:grid;grid-template-columns:2.4rem 1fr 3rem 8rem 6.4rem;
+.roster li{display:grid;grid-template-columns:2.4rem 1fr 3rem 8rem;
 align-items:center;gap:.6rem;padding:.62rem .3rem;
 border-bottom:1px solid #eef1f6;font-size:.95rem}
 .roster .no{color:#8a94a8;font-variant-numeric:tabular-nums;font-size:.85rem}
 .roster .age,.roster .city{color:#6b7690;font-size:.85rem}
-.roster .st{font-size:.68rem;letter-spacing:.1em;font-weight:700;justify-self:end}
-.roster .st.q{color:#3c4c78}
-.roster .st.a{color:#0e6e3c}
 .dl{display:flex;gap:.8rem;flex-wrap:wrap;align-items:center;margin-top:1.3rem}
 footer.site{background:#f5f7fb;color:#6b7690;font-size:.82rem;padding:2rem 0}
 footer.site strong{color:#12203a}
 @media(max-width:620px){
  h1{font-size:1.7rem}
- .roster li{grid-template-columns:2rem 1fr 5.6rem}
- .roster .age,.roster .city{display:none}
+ .roster li{grid-template-columns:2rem 1fr 3rem}
+ .roster .city{display:none}
  header.site nav a{margin-left:0;margin-right:1rem}
 }
 """
@@ -814,6 +793,10 @@ PAGE_CSS = BASE_CSS + """
 padding:.28rem .6rem;border-radius:3px;margin-bottom:1rem}
 .badge.q{background:#eef1f8;color:#3c4c78}
 .badge.a{background:#e7f4ec;color:#0e6e3c}
+#f{display:flex;gap:.6rem;flex-wrap:wrap;margin-top:1.2rem;max-width:26rem}
+#f input{flex:1;min-width:12rem;padding:.7rem .8rem;border:1px solid #b9c2d4;
+border-radius:4px;font:inherit}
+#f input:focus{outline:2px solid #12203a;outline-offset:1px}
 """
 
 
@@ -821,6 +804,7 @@ def write_applicant_page(v: dict) -> None:
     d = OUT_DIR / folder(v)
     stage = int(v.get("stage", 1))
     label = status(v)
+    key = b64encode(v["password"].encode()).decode()
     links = "".join(
         f'<li><a href="{p.name}">{escape(title)}</a> '
         f'<span>- stage {need} of {STAGE_MAX}</span></li>'
@@ -836,10 +820,19 @@ def write_applicant_page(v: dict) -> None:
 <header class="site"><div class="wrap">
 <a class="brand" href="../index.html">{AGENCY.upper()}
 <small>{LICENSE} · Manila</small></a>
-<nav><a href="../index.html#applicants">All qualified applicants</a></nav>
+<nav><a href="../index.html#applicants">All applicants</a></nav>
 </div></header>
 <div class="wrap">
 <section>
+<div id="gate">
+<p class="kicker">Private file</p>
+<h1>Password required</h1>
+<p>This page is not public. Enter the password the office sent you.</p>
+<form id="f"><input id="pw" type="password" autocomplete="off" autofocus>
+<button class="btn p" type="submit">Open</button></form>
+<p class="note" id="err"></p>
+</div>
+<div id="body" hidden>
 <p class="kicker">Application {escape(v["app_ref"])}</p>
 <span class="badge {"a" if label == "APPROVED" else "q"}">{label}</span>
 <h1>{escape(v["name"])}</h1>
@@ -849,24 +842,45 @@ later documents appear here as the stages are cleared. Balance and remaining
 steps are stated in each document.</p>
 <ul class="doclist">{links}</ul>
 <p class="note">Retain your PDFs for your records. Do not share this page.</p>
+</div>
 </section></div>
 <footer class="site"><div class="wrap">
 <strong>{AGENCY}</strong> · {LICENSE} · {ADDRESS} · {TEL}
-</div></footer>""",
+</div></footer>
+<script>
+const K="{key}", S="pw:{escape(v["app_ref"])}";
+const g=document.getElementById("gate"), b=document.getElementById("body"),
+      e=document.getElementById("err");
+function show(){{g.hidden=true;b.hidden=false;}}
+document.getElementById("f").addEventListener("submit",function(ev){{
+  ev.preventDefault();
+  let ok=false;
+  try{{ok=btoa(document.getElementById("pw").value.trim())===K;}}catch(_){{}}
+  if(ok){{sessionStorage.setItem(S,"1");show();}}
+  else{{e.textContent="Wrong password. Try again.";}}
+}});
+if(sessionStorage.getItem(S))show();
+</script>""",
         encoding="utf-8",
     )
 
 
 def write_home(apps: list[dict]) -> None:
     rows = roster(apps)
-    items = "".join(
-        f'<li><span class="no">{i:02d}</span>'
-        f'<a href="{folder(v)}/">{escape(v["name"])}</a>'
-        f'<span class="age">{v["age"]}</span>'
-        f'<span class="city">{escape(v["city"])}</span>'
-        f'<span class="st {"a" if status(v) == "APPROVED" else "q"}">{status(v)}</span></li>'
-        for i, v in enumerate(rows, 1)
-    ) or '<li><span class="no">--</span><span>No applicants on the roster yet.</span></li>'
+    cells = []
+    for i in range(1, ROSTER_MAX + 1):
+        v = rows[i - 1] if i <= len(rows) else None
+        if v:
+            cells.append(
+                f'<li><span class="no">{i:02d}</span>'
+                f'<a href="{folder(v)}/">{escape(v["name"])}</a>'
+                f'<span class="age">{v["age"]}</span>'
+                f'<span class="city">{escape(v["city"])}</span></li>'
+            )
+        else:
+            cells.append(f'<li><span class="no">{i:02d}</span><span></span>'
+                         f'<span class="age"></span><span class="city"></span></li>')
+    items = "".join(cells)
 
     fee_rows = "".join(
         f"<tr><td>{escape(title)}</td><td class='n'>CAD ${amount}</td></tr>"
@@ -879,12 +893,12 @@ def write_home(apps: list[dict]) -> None:
 <title>{AGENCY} - Caregiver placement to Edmonton, Canada</title>
 <meta name="description" content="Licensed DMW caregiver placement to Northern
 Pines Care Home Inc., Edmonton. One open offer, employer-paid placement, two
-documented payment stages, and a public qualified roster.">
+documented payment stages, and a public applicant roster.">
 <style>{BASE_CSS}</style>
 <header class="site"><div class="wrap">
 <a class="brand" href="index.html">{AGENCY.upper()}
 <small>{LICENSE} · Manila</small></a>
-<nav><a href="#offer">The offer</a><a href="#applicants">Qualified applicants</a>
+<nav><a href="#offer">The offer</a><a href="#applicants">Applicants</a>
 <a href="#process">Process</a><a href="#fees">Fees</a></nav>
 </div></header>
 
@@ -898,7 +912,7 @@ document trail you can download at every stage. The placement fee is the
 employer's - you never pay it.</p>
 <div class="cta">
 <a class="btn p" href="#offer">See the open offer</a>
-<a class="btn s" href="#applicants">Qualified applicants</a>
+<a class="btn s" href="#applicants">Applicants</a>
 </div>
 </div>
 </div>
@@ -922,28 +936,22 @@ pays the placement fee.</p>
 <li>Start date within five days of arrival</li>
 <li>Airfare prepaid by the employer, Manila to Edmonton</li>
 </ul>
-<div class="cta"><a class="btn p" href="#applicants">See who has qualified</a></div>
+<div class="cta"><a class="btn p" href="#applicants">See the roster</a></div>
 </div>
-<p class="note">Qualified applicants appear in the numbered roster below. Each
-name opens that file's own page, where the offer letter and every later
-document is released stage by stage.</p>
 </section>
 
 <section id="applicants">
-<p class="kicker">Public roster · capped at {ROSTER_MAX}</p>
-<h2>Qualified applicants</h2>
-<p>The roster holds the {ROSTER_MAX} most recent files. Everyone listed has been
-offered the post and holds an open file, so all start as <strong>qualified</strong>.
-Once the decision issues at stage 4 the label becomes <strong>approved</strong>.
-A new entry joins the end of the list; once it is full, the earliest rolls off.
-The PDF below is the same list, same order, same numbering.</p>
+<p class="kicker">Public roster · {ROSTER_MAX} of {SLOTS_TOTAL} slots</p>
+<h2>Applicants</h2>
+<p>The roster runs to {ROSTER_MAX} lines. Four of the fifty slots sit outside
+it. A new name joins the end of the list; once it is full, the earliest rolls
+off. Click a name to open that file - it needs the password the office sent
+you. The PDF is the same list.</p>
 <div class="dl">
 <a class="btn p" href="approved.pdf">Download the roster (PDF, 1-{ROSTER_MAX})</a>
 <a class="btn s" href="approved.pdf">Open in browser</a>
 </div>
 <ul class="roster">{items}</ul>
-<p class="note">Roster shows name, age, city and status only. Passport numbers
-and file references stay on the individual pages.</p>
 </section>
 
 <section id="process">
@@ -954,14 +962,14 @@ only appears once it is reached - so the file never shows more than it should.</
 <ol class="steps">
 <li><strong>Offer.</strong> The job offer letter is issued with the wage,
 contract, LMIA number and the full fee schedule. Stage 1 processing is due on
-acceptance. You are qualified from here.</li>
+acceptance.</li>
 <li><strong>Receipt.</strong> Stage 1 is receipted as paid by GCash. The
 outstanding stage 2 figure is stated plainly on the same page.</li>
 <li><strong>Pre-approval.</strong> Eligibility is confirmed and settlement
 funds are recorded as received and held.</li>
 <li><strong>Approval, itinerary and arrival sheet.</strong> The permit is
-approved and the file becomes approved. The flight is booked and frozen, and
-the pickup instructions are issued with the port of entry letter.</li>
+approved, the flight is booked and frozen, and the pickup instructions are
+issued with the port of entry letter.</li>
 </ol>
 </section>
 
@@ -1011,7 +1019,8 @@ electronically and verified against the licence number above.
 SAVE_KEYS = ("name", "passport", "address", "city", "age", "dob", "stage",
              "stage_v", "archived", "issued", "approved", "flight_date",
              "start_date", "start_date_source_flight", "revision", "lmia",
-             "app_ref", "file_no", "receipt_no", "pnr", "ticket", "token")
+             "app_ref", "file_no", "receipt_no", "pnr", "ticket", "token",
+             "password")
 
 
 def load_apps() -> tuple[list[dict], bool]:
@@ -1023,6 +1032,9 @@ def load_apps() -> tuple[list[dict], bool]:
     for v in apps:
         if not v.get("token"):
             v["token"] = token()
+            dirty = True
+        if not v.get("password"):
+            v["password"] = password()
             dirty = True
         if not isinstance(v.get("stage", 1), int):
             v["stage"] = int(v.get("stage", 1))
@@ -1142,6 +1154,7 @@ def main() -> None:
     ap.add_argument("--city")
     ap.add_argument("--age")
     ap.add_argument("--dob")
+    ap.add_argument("--password")
     args = ap.parse_args()
 
     ensure_assets()
@@ -1175,6 +1188,10 @@ def main() -> None:
         if abs((date.today() - born).days // 365 - age) > 1:
             raise SystemExit("--age and --dob disagree")
 
+        pw = (args.password or password()).strip()
+        if len(pw) < 6:
+            raise SystemExit("--password must be at least 6 characters")
+
         apps.append({
             "name": args.add.strip(),
             "passport": passport,
@@ -1186,6 +1203,7 @@ def main() -> None:
             "stage_v": STAGE_MODEL,
             "revision": 1,
             "token": token(),
+            "password": pw,
         })
         save_apps(apps)
         apps, _ = load_apps()
@@ -1193,17 +1211,11 @@ def main() -> None:
 
     for v in apps:
         dirty |= build(v)
-        print(f"{folder(v)}/  stage {v['stage']}  rev {v.get('revision', 1)}")
+        print(f"{folder(v)}/  stage {v['stage']}  rev {v.get('revision', 1)}  "
+              f"pw {v['password']}")
 
     if dirty:
         save_apps(apps)
 
     # Public surface: rebuilt every run, same window as the page list.
-    write_home(apps)
-    create_roster(apps)
-    print(f"roster: {len(roster(apps))} of {ROSTER_MAX} listed")
-    print("done")
-
-
-if __name__ == "__main__":
-    main()
+    write_home(
