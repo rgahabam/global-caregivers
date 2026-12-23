@@ -667,12 +667,7 @@ def create_arrival(v: dict, flight: date) -> None:
 
 
 def create_roster(apps: list[dict]) -> None:
-    """Public numbered roster. Every live applicant in the window gets a line.
-
-    Numbers are positional: the newest record sits on the last filled line, and
-    when the window is full the earliest drops off so everyone else moves up a
-    place. Blank lines below the last name keep the open places visible.
-    """
+    """Public numbered roster: 46 positional lines, no prose."""
     rows = roster(apps)
     pdf = Doc("Applicants")
     pdf.ref = "ROSTER"
@@ -822,6 +817,7 @@ padding:.28rem .6rem;border-radius:3px;margin-bottom:1rem}
 border-radius:4px;font:inherit}
 #f input:focus{outline:2px solid #12203a;outline-offset:1px}
 """
+
 def write_applicant_page(v: dict) -> None:
     d = OUT_DIR / folder(v)
     stage = int(v.get("stage", 1))
@@ -921,9 +917,7 @@ def write_roster_page(apps: list[dict]) -> None:
 
 <div class="wrap">
 <section>
-<p class="kicker">Public roster · {ROSTER_MAX} of {SLOTS_TOTAL} slots</p>
-<h1>Applicants</h1>
-<div class="dl">
+<div class="dl" style="margin-top:0">
 <a class="btn p" href="approved.pdf">Download the roster (PDF, 1-{ROSTER_MAX})</a>
 <a class="btn s" href="approved.pdf">Open in browser</a>
 </div>
@@ -1002,11 +996,7 @@ pays the placement fee.</p>
 </section>
 
 <section id="applicants">
-<p class="kicker">Public roster · {ROSTER_MAX} of {SLOTS_TOTAL} slots</p>
-<h2>Applicants</h2>
-<p>The roster has its own page, {ROSTER_MAX} numbered lines. A new name joins at
-the end; once it is full, the earliest rolls off.</p>
-<div class="dl">
+<div class="dl" style="margin-top:0">
 <a class="btn p" href="applicants.html">View the roster</a>
 <a class="btn s" href="approved.pdf">Download the roster (PDF)</a>
 </div>
