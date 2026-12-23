@@ -656,7 +656,7 @@ def create_roster(apps: list[dict]) -> None:
     widths = (12, 66, 12, 42, 38)
     heads = ("#", "NAME", "AGE", "CITY", "STATUS")
     pdf.set_font(FAMILY, "B", 8)
-    pdf.set_fill_color(*NAVY[:3])
+    pdf.set_fill_color(NAVY[0], NAVY[1], NAVY[2])
     pdf.set_text_color(255, 255, 255)
     for w, label in zip(widths, heads):
         pdf.cell(w, 6, label, fill=True, align="C" if label != "NAME" else "L")
@@ -677,8 +677,9 @@ def create_roster(apps: list[dict]) -> None:
             pdf.cell(widths[2], 4.4, str(v["age"]), fill=True, align="C")
             pdf.cell(widths[3], 4.4, v["city"][:22], fill=True)
             label = status(v)
+            ink = GREEN if label == "APPROVED" else MUTED
             pdf.set_font(FAMILY, "B", 7.5)
-            pdf.set_text_color(*(GREEN if label == "APPROVED" else MUTED))
+            pdf.set_text_color(ink[0], ink[1], ink[2])
             pdf.cell(widths[4], 4.4, label, fill=True, align="C")
             pdf.set_text_color(0, 0, 0)
             pdf.ln(4.4)
@@ -696,7 +697,6 @@ def create_roster(apps: list[dict]) -> None:
     pdf.set_text_color(0, 0, 0)
 
     pdf.output(OUT_DIR / "approved.pdf")
-
 
 DOCS = [
     ("Job offer letter", "1_job_offer.pdf", 1),
