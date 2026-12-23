@@ -7,10 +7,19 @@ Add an applicant locally:
       --address "44 Burgos St., Bacolod City 6100" --city Bacolod \
       --age 29 --dob "08 June 1997"
 
+This file is laid out in four parts so it can be pasted in chunks. Join them in
+order into one file; part 1 starts the module, part 4 ends it.
+
 Stages: 1 offer. 2 receipt. 3 pre-approval. 4 approval, itinerary and arrival
 sheet, and the flight is frozen. Documents above the current stage are deleted
 on rebuild, so a guessable filename can't leak a later stage.
 Set "archived": true to drop someone off the roster while keeping their page.
+
+Roster status is two-state. Everyone with an open file is QUALIFIED from the
+offer through pre-approval; the label flips to APPROVED once the decision
+issues at stage 4. The public roster is numbered 1 to ROSTER_MAX and rolls - a
+new applicant enters at the tail and the earliest entry falls off once the list
+is full. The link list on the page is the same window in the same order.
 
 The placement fee is the employer's. The worker pays processing (stage 1) and
 IRCC's own charges (stage 2), which are held and returned on arrival. Only the
@@ -31,6 +40,7 @@ import random
 import re
 import secrets
 from datetime import date, datetime, timedelta
+from html import escape
 from pathlib import Path
 
 from fpdf import FPDF
@@ -91,9 +101,18 @@ START_LEAD = 5
 
 STAGE_MODEL = 2
 
+# The public roster is capped. Newest entry joins the tail, the earliest falls
+# off. The page list and the PDF are always the same window.
+ROSTER_MAX = 46
+
+# The decision stage is the gate for the stronger label.
+STATUS_STAGE = 4
+
 NAVY = (18, 44, 82, 255)
 INK = (24, 30, 48, 255)
 RED = (216, 10, 26, 255)
+GREEN = (14, 110, 60, 255)
+MUTED = (60, 76, 120, 255)
 
 PASSPORT_RE = re.compile(r"^[A-Z][0-9]{7}[A-Z]$")
 TOKEN_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789"
@@ -178,8 +197,7 @@ def ensure_assets() -> None:
     if not SIG2.exists():
         make_signature(SIG2, 19)
 
-
-# ---------------------------------------------------------------- helpers
+  # ---------------------------------------------------------------- helpers
 
 def slug(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "_", name).strip("_") or "applicant"
@@ -191,6 +209,12 @@ def token() -> str:
 
 def folder(v: dict) -> str:
     return f"{slug(v['name'])}-{v['token']}"
+
+
+def out_dir(v: dict) -> Path:
+    d = OUT_DIR / folder(v)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 
 def _seeded(v: dict, *parts: str) -> random.Random:
@@ -212,6 +236,17 @@ def _pnr(v: dict) -> str:
 def _ticket(v: dict) -> str:
     rng = _seeded(v, "ticket", v.get("flight_date", ""))
     return "079-" + "".join(rng.choice("0123456789") for _ in range(10))
+
+
+def roster(apps: list[dict]) -> list[dict]:
+    """The public window: live applicants only, newest last, capped."""
+    live = [v for v in apps if not v.get("archived")]
+    return live[-ROSTER_MAX:]
+
+
+def status(v: dict) -> str:
+    """Qualified until the decision issues; approved from stage 4 on."""
+    return "APPROVED" if int(v.get("stage", 1)) >= STATUS_STAGE else "QUALIFIED"
 
 
 # ---------------------------------------------------------------- document base
@@ -304,11 +339,6 @@ class Doc(FPDF):
         self.set_font(FAMILY, "", 9)
         self.cell(0, 5, title, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
-
-def out_dir(v: dict) -> Path:
-    d = OUT_DIR / folder(v)
-    d.mkdir(parents=True, exist_ok=True)
-    return d
 
 # ---------------------------------------------------------------- documents
 
@@ -437,7 +467,6 @@ def create_receipt(v: dict, day: date) -> None:
 
     pdf.sign_block("Maria Reyes", "HR Coordinator")
     pdf.output(d / "2_receipt.pdf")
-
 
 def create_preapproval(v: dict, day: date) -> None:
     d = out_dir(v)
@@ -614,6 +643,61 @@ def create_arrival(v: dict, flight: date) -> None:
     pdf.output(d / "6_arrival.pdf")
 
 
+def create_roster(apps: list[dict]) -> None:
+    """Public numbered roster. Rolls at ROSTER_MAX; earliest entry falls off."""
+    rows = roster(apps)
+    pdf = Doc("Qualified Applicants")
+    pdf.ref = f"ROSTER-{len(rows):02d}"
+    pdf.add_page()
+    pdf.h1("QUALIFIED APPLICANTS", 13)
+    pdf.sub(f"Caregiver - {EMPLOYER}, Edmonton  |  {len(rows)} of {ROSTER_MAX} listed  |  "
+            f"Updated {date.today():%d %B %Y}")
+
+    widths = (12, 66, 12, 42, 38)
+    heads = ("#", "NAME", "AGE", "CITY", "STATUS")
+    pdf.set_font(FAMILY, "B", 8)
+    pdf.set_fill_color(*NAVY[:3])
+    pdf.set_text_color(255, 255, 255)
+    for w, label in zip(widths, heads):
+        pdf.cell(w, 6, label, fill=True, align="C" if label != "NAME" else "L")
+    pdf.ln(6)
+    pdf.set_text_color(0, 0, 0)
+
+    if not rows:
+        pdf.set_font(FAMILY, "", 9)
+        pdf.cell(0, 8, "No applicants on the roster yet.", new_x=XPos.LMARGIN,
+                 new_y=YPos.NEXT)
+    else:
+        for i, v in enumerate(rows, 1):
+            fill = i % 2 == 0
+            pdf.set_fill_color(240, 242, 246) if fill else pdf.set_fill_color(255, 255, 255)
+            pdf.set_font(FAMILY, "", 8.5)
+            pdf.cell(widths[0], 4.4, f"{i:02d}", fill=True, align="C")
+            pdf.cell(widths[1], 4.4, v["name"][:36], fill=True)
+            pdf.cell(widths[2], 4.4, str(v["age"]), fill=True, align="C")
+            pdf.cell(widths[3], 4.4, v["city"][:22], fill=True)
+            label = status(v)
+            pdf.set_font(FAMILY, "B", 7.5)
+            pdf.set_text_color(*(GREEN if label == "APPROVED" else MUTED))
+            pdf.cell(widths[4], 4.4, label, fill=True, align="C")
+            pdf.set_text_color(0, 0, 0)
+            pdf.ln(4.4)
+
+    pdf.ln(5)
+    pdf.set_font(FAMILY, "", 7.5)
+    pdf.set_text_color(110, 110, 110)
+    pdf.multi_cell(0, 4.5,
+                   "Roster is capped at 46 entries and rolls: the newest applicant is "
+                   "added at the tail and the earliest entry is removed once the list "
+                   "is full. Qualified means the offer has been issued and the file is "
+                   "open; approved means the decision has issued. Each applicant's own "
+                   "page carries the documents at their current stage.",
+                   new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_text_color(0, 0, 0)
+
+    pdf.output(OUT_DIR / "approved.pdf")
+
+
 DOCS = [
     ("Job offer letter", "1_job_offer.pdf", 1),
     ("Payment receipt", "2_receipt.pdf", 2),
@@ -645,48 +729,279 @@ def sweep(v: dict) -> None:
 
 # ---------------------------------------------------------------- pages
 
-PAGE_CSS = """body{font:16px/1.65 system-ui,sans-serif;max-width:700px;margin:3rem auto;
-padding:0 1.2rem;color:#12203a}h1{font-size:1.35rem;border-bottom:3px solid #12203a;
-padding-bottom:.6rem;margin-bottom:.4rem}.meta{color:#666;font-size:.85rem;margin-bottom:2rem}
-ul{list-style:none;padding:0}li{padding:.85rem 0;border-bottom:1px solid #dcdcdc}
-li span{color:#888;font-size:.85rem}a{color:#0b5ed7;text-decoration:none}
-a:hover{text-decoration:underline}footer{margin-top:2rem;font-size:.78rem;color:#999}"""
+BASE_CSS = """
+*{box-sizing:border-box}
+body{font:16px/1.65 system-ui,-apple-system,sans-serif;margin:0;color:#12203a;
+background:#fff}
+a{color:#0b5ed7;text-decoration:none}
+a:hover{text-decoration:underline}
+.wrap{max-width:860px;margin:0 auto;padding:0 1.4rem}
+h1,h2,h3{line-height:1.2;margin:0 0 .6rem}
+h1{font-size:2.15rem;letter-spacing:-.02em}
+h2{font-size:1.3rem}
+header.site{background:#12203a;color:#fff;padding:1.1rem 0}
+header.site a{color:#fff}
+.brand{display:flex;align-items:center;gap:.7rem;font-weight:700;letter-spacing:.04em}
+.brand small{display:block;font-weight:400;font-size:.72rem;letter-spacing:0;
+opacity:.72}
+header.site .wrap{display:flex;justify-content:space-between;align-items:center;
+gap:1rem;flex-wrap:wrap}
+header.site nav a{font-size:.9rem;margin-left:1.2rem}
+.hero{padding:3.2rem 0 2.6rem;border-bottom:1px solid #e2e6ee}
+.hero p.lead{font-size:1.12rem;color:#3b4a68;max-width:38rem}
+.cta{display:flex;gap:.7rem;flex-wrap:wrap;margin-top:1.5rem}
+.btn{display:inline-block;padding:.7rem 1.25rem;border-radius:4px;font-weight:600;
+font-size:.92rem}
+.btn.p{background:#12203a;color:#fff}
+.btn.p:hover{background:#1d3f78;text-decoration:none}
+.btn.s{border:1px solid #b9c2d4;color:#12203a}
+.btn.s:hover{border-color:#12203a;text-decoration:none}
+section{padding:2.6rem 0;border-bottom:1px solid #e2e6ee}
+section p{color:#3b4a68;max-width:44rem}
+.kicker{font-size:.76rem;letter-spacing:.16em;text-transform:uppercase;
+color:#8a94a8;margin-bottom:.5rem}
+dl.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));
+gap:1px;background:#e2e6ee;border:1px solid #e2e6ee;margin:1.4rem 0 0}
+dl.facts div{background:#fbfcfe;padding:.85rem 1rem}
+dl.facts dt{font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;
+color:#8a94a8}
+dl.facts dd{margin:.25rem 0 0;font-weight:600;font-size:.95rem}
+ol.steps{list-style:none;counter-reset:s;padding:0;margin:1.3rem 0 0;
+display:grid;gap:.9rem}
+ol.steps li{counter-increment:s;padding-left:2.6rem;position:relative;
+color:#3b4a68}
+ol.steps li::before{content:counter(s);position:absolute;left:0;top:0;
+width:1.75rem;height:1.75rem;border-radius:50%;background:#12203a;color:#fff;
+font-size:.8rem;font-weight:700;display:grid;place-items:center}
+.card{border:1px solid #d6dceb;border-left:5px solid #d80a1a;border-radius:4px;
+padding:1.4rem 1.6rem;margin-top:1.4rem;background:#fbfcfe}
+.card h3{margin-bottom:.2rem;font-size:1.15rem}
+.card .loc{color:#8a94a8;font-size:.88rem;margin-bottom:.9rem}
+.card ul{margin:.8rem 0 0;padding-left:1.1rem;color:#3b4a68;font-size:.94rem}
+table.fees{width:100%;border-collapse:collapse;margin-top:1.2rem;font-size:.92rem}
+table.fees th,table.fees td{text-align:left;padding:.6rem .7rem;
+border-bottom:1px solid #e2e6ee}
+table.fees th{font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;
+color:#8a94a8;font-weight:600}
+table.fees td.n{text-align:right;white-space:nowrap}
+table.fees tr.total td{font-weight:700;border-bottom:2px solid #12203a}
+.note{font-size:.86rem;color:#6b7690;margin-top:1rem}
+.roster{list-style:none;padding:0;margin:1.5rem 0 0;border-top:1px solid #e2e6ee}
+.roster li{display:grid;grid-template-columns:2.4rem 1fr 3rem 8rem 6.4rem;
+align-items:center;gap:.6rem;padding:.62rem .3rem;
+border-bottom:1px solid #eef1f6;font-size:.95rem}
+.roster .no{color:#8a94a8;font-variant-numeric:tabular-nums;font-size:.85rem}
+.roster .age,.roster .city{color:#6b7690;font-size:.85rem}
+.roster .st{font-size:.68rem;letter-spacing:.1em;font-weight:700;justify-self:end}
+.roster .st.q{color:#3c4c78}
+.roster .st.a{color:#0e6e3c}
+.dl{display:flex;gap:.8rem;flex-wrap:wrap;align-items:center;margin-top:1.3rem}
+footer.site{background:#f5f7fb;color:#6b7690;font-size:.82rem;padding:2rem 0}
+footer.site strong{color:#12203a}
+@media(max-width:620px){
+ h1{font-size:1.7rem}
+ .roster li{grid-template-columns:2rem 1fr 5.6rem}
+ .roster .age,.roster .city{display:none}
+ header.site nav a{margin-left:0;margin-right:1rem}
+}
+"""
+
+PAGE_CSS = BASE_CSS + """
+.doclist{list-style:none;padding:0;margin:1.6rem 0 0}
+.doclist li{padding:.9rem 0;border-bottom:1px solid #e2e6ee}
+.doclist li span{color:#8a94a8;font-size:.82rem}
+.badge{display:inline-block;font-size:.7rem;letter-spacing:.12em;font-weight:700;
+padding:.28rem .6rem;border-radius:3px;margin-bottom:1rem}
+.badge.q{background:#eef1f8;color:#3c4c78}
+.badge.a{background:#e7f4ec;color:#0e6e3c}
+"""
 
 
 def write_applicant_page(v: dict) -> None:
-    d = out_dir(v)
-    links = "".join(f'<li><a href="{p.name}">{label}</a></li>'
-                    for label, p in released(v) if p.exists())
+    d = OUT_DIR / folder(v)
+    stage = int(v.get("stage", 1))
+    label = status(v)
+    links = "".join(
+        f'<li><a href="{p.name}">{escape(title)}</a> '
+        f'<span>- stage {need} of {STAGE_MAX}</span></li>'
+        for title, p, need in
+        [(t, d / f, n) for t, f, n in DOCS if n <= stage]
+        if p.exists()
+    )
     (d / "index.html").write_text(
         f"""<!doctype html><meta charset="utf-8">
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{v["name"]} - Document Portal</title><style>{PAGE_CSS}</style>
-<h1>{AGENCY}</h1>
-<div class="meta">{LICENSE} · {ADDRESS} · {TEL}<br>
-Released documents for <strong>{v["name"]}</strong> ({v["app_ref"]}).<br>
-Balance and remaining steps are stated in each document.</div>
-<ul>{links}</ul>
-<footer>Retain your PDFs for your records. Do not share this page.</footer>""",
+<title>{escape(v["name"])} - Document Portal</title><style>{PAGE_CSS}</style>
+<header class="site"><div class="wrap">
+<a class="brand" href="../index.html">{AGENCY.upper()}
+<small>{LICENSE} · Manila</small></a>
+<nav><a href="../index.html#applicants">All qualified applicants</a></nav>
+</div></header>
+<div class="wrap">
+<section>
+<p class="kicker">Application {escape(v["app_ref"])}</p>
+<span class="badge {"a" if label == "APPROVED" else "q"}">{label}</span>
+<h1>{escape(v["name"])}</h1>
+<p>{escape(v["city"])} · age {v["age"]} · passport {escape(v["passport"])}</p>
+<p>Released documents for this file. Only what has been reached so far is listed;
+later documents appear here as the stages are cleared. Balance and remaining
+steps are stated in each document.</p>
+<ul class="doclist">{links}</ul>
+<p class="note">Retain your PDFs for your records. Do not share this page.</p>
+</section></div>
+<footer class="site"><div class="wrap">
+<strong>{AGENCY}</strong> · {LICENSE} · {ADDRESS} · {TEL}
+</div></footer>""",
         encoding="utf-8",
     )
 
 
-def write_root_index(apps: list[dict]) -> None:
-    rows = "".join(
-        f'<li><a href="{folder(v)}/">{v["name"]}</a> '
-        f'<span>{v["city"]} · stage {v.get("stage", 1)}</span></li>'
-        for v in apps if not v.get("archived")
+def write_home(apps: list[dict]) -> None:
+    rows = roster(apps)
+    items = "".join(
+        f'<li><span class="no">{i:02d}</span>'
+        f'<a href="{folder(v)}/">{escape(v["name"])}</a>'
+        f'<span class="age">{v["age"]}</span>'
+        f'<span class="city">{escape(v["city"])}</span>'
+        f'<span class="st {"a" if status(v) == "APPROVED" else "q"}">{status(v)}</span></li>'
+        for i, v in enumerate(rows, 1)
+    ) or '<li><span class="no">--</span><span>No applicants on the roster yet.</span></li>'
+
+    fee_rows = "".join(
+        f"<tr><td>{escape(title)}</td><td class='n'>CAD ${amount}</td></tr>"
+        for title, amount in GOVERNMENT_ITEMS
     )
+
     (OUT_DIR / "index.html").write_text(
         f"""<!doctype html><meta charset="utf-8">
-<meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Document Portal - {AGENCY}</title><style>{PAGE_CSS}</style>
-<h1>{AGENCY}</h1>
-<div class="meta">{LICENSE} · {ADDRESS} · {TEL}<br>
-Internal index. Send applicants their personal link, not this page.</div>
-<ul>{rows}</ul>""",
+<title>{AGENCY} - Caregiver placement to Edmonton, Canada</title>
+<meta name="description" content="Licensed DMW caregiver placement to Northern
+Pines Care Home Inc., Edmonton. One open offer, employer-paid placement, two
+documented payment stages, and a public qualified roster.">
+<style>{BASE_CSS}</style>
+<header class="site"><div class="wrap">
+<a class="brand" href="index.html">{AGENCY.upper()}
+<small>{LICENSE} · Manila</small></a>
+<nav><a href="#offer">The offer</a><a href="#applicants">Qualified applicants</a>
+<a href="#process">Process</a><a href="#fees">Fees</a></nav>
+</div></header>
+
+<div class="wrap">
+<div class="hero">
+<p class="kicker">Licensed by the DMW · Licence {LICENSE}</p>
+<h1>Caregiver work in Edmonton, with the paperwork done properly.</h1>
+<p class="lead">We place caregivers with {EMPLOYER}, a licensed care home in
+Edmonton, Alberta. One employer, one route, a fixed fee schedule, and a
+document trail you can download at every stage. The placement fee is the
+employer's - you never pay it.</p>
+<div class="cta">
+<a class="btn p" href="#offer">See the open offer</a>
+<a class="btn s" href="#applicants">Qualified applicants</a>
+</div>
+</div>
+</div>
+
+<div class="wrap">
+<section id="offer">
+<p class="kicker">Open offers · 1 of 1</p>
+<h2>The only offer we are currently filling</h2>
+<p>We run a single live requisition at a time so nobody sits in a queue behind
+another intake. When this one closes, the next is published here.</p>
+<div class="card">
+<h3>Caregiver - NOC 44101, TEER 4</h3>
+<div class="loc">{EMPLOYER} · Edmonton, Alberta, Canada</div>
+<p>Two-year renewable contract, 40 hours a week, employer-provided shared
+accommodation with utilities included. The employer holds a positive LMIA and
+pays the placement fee.</p>
+<ul>
+<li>CAD $25.00 per hour, 40 hours per week</li>
+<li>24-month contract, renewable</li>
+<li>Accommodation provided by the employer</li>
+<li>Start date within five days of arrival</li>
+<li>Airfare prepaid by the employer, Manila to Edmonton</li>
+</ul>
+<div class="cta"><a class="btn p" href="#applicants">See who has qualified</a></div>
+</div>
+<p class="note">Qualified applicants appear in the numbered roster below. Each
+name opens that file's own page, where the offer letter and every later
+document is released stage by stage.</p>
+</section>
+
+<section id="applicants">
+<p class="kicker">Public roster · capped at {ROSTER_MAX}</p>
+<h2>Qualified applicants</h2>
+<p>The roster holds the {ROSTER_MAX} most recent files. Everyone listed has been
+offered the post and holds an open file, so all start as <strong>qualified</strong>.
+Once the decision issues at stage 4 the label becomes <strong>approved</strong>.
+A new entry joins the end of the list; once it is full, the earliest rolls off.
+The PDF below is the same list, same order, same numbering.</p>
+<div class="dl">
+<a class="btn p" href="approved.pdf">Download the roster (PDF, 1-{ROSTER_MAX})</a>
+<a class="btn s" href="approved.pdf">Open in browser</a>
+</div>
+<ul class="roster">{items}</ul>
+<p class="note">Roster shows name, age, city and status only. Passport numbers
+and file references stay on the individual pages.</p>
+</section>
+
+<section id="process">
+<p class="kicker">How it runs</p>
+<h2>Four stages, each with a document</h2>
+<p>Nothing is verbal. Every step produces a PDF on your own page, and a stage
+only appears once it is reached - so the file never shows more than it should.</p>
+<ol class="steps">
+<li><strong>Offer.</strong> The job offer letter is issued with the wage,
+contract, LMIA number and the full fee schedule. Stage 1 processing is due on
+acceptance. You are qualified from here.</li>
+<li><strong>Receipt.</strong> Stage 1 is receipted as paid by GCash. The
+outstanding stage 2 figure is stated plainly on the same page.</li>
+<li><strong>Pre-approval.</strong> Eligibility is confirmed and settlement
+funds are recorded as received and held.</li>
+<li><strong>Approval, itinerary and arrival sheet.</strong> The permit is
+approved and the file becomes approved. The flight is booked and frozen, and
+the pickup instructions are issued with the port of entry letter.</li>
+</ol>
+</section>
+
+<section id="fees">
+<p class="kicker">Money</p>
+<h2>What you pay, and what comes back</h2>
+<p><strong>The placement fee is the employer's.</strong> It sits outside
+everything below and is never charged to you.</p>
+<table class="fees">
+<tr><th>Stage 1 - processing, due on acceptance</th><th class="n">PHP</th></tr>
+<tr><td>DMW filing, IRCC filing, notarisation, courier</td>
+<td class="n">{STAGE1_LOCAL:,}</td></tr>
+<tr><th>Stage 2 - settlement funds, due at biometrics</th><th class="n">CAD</th></tr>
+{fee_rows}
+<tr><td>Agency handling</td><td class="n">CAD ${HANDLING_CAD}</td></tr>
+<tr><td>Stage 2 converted at {RATE:.2f}</td>
+<td class="n">PHP {SETTLEMENT_LOCAL:,}</td></tr>
+<tr class="total"><td>Total payable by you</td>
+<td class="n">PHP {FEE_LOCAL:,}</td></tr>
+</table>
+<p class="note">Of stage 2, the government portion (PHP {GOVERNMENT_LOCAL:,}) is
+IRCC's own charge and is held and returned to you on arrival. Only the
+CAD ${HANDLING_CAD} handling line is retained. The peso figures are fixed at
+{RATE:.2f} on {RATE_DATE}; a rate move is not passed on to you later. Both
+stages are refunded in full if the permit is refused.</p>
+</section>
+
+<section id="contact">
+<p class="kicker">Contact</p>
+<h2>Talk to the office</h2>
+<p>{AGENCY}<br>{ADDRESS}<br>{TEL}<br>Licence {LICENSE}, valid to
+{LICENSE_VALID_UNTIL:%d %B %Y}.</p>
+</section>
+</div>
+
+<footer class="site"><div class="wrap">
+<strong>{AGENCY}</strong> · {LICENSE} · {ADDRESS} · {TEL}<br>
+Hiring employer: {EMPLOYER}, Edmonton, Alberta. Documents are issued
+electronically and verified against the licence number above.
+</div></footer>""",
         encoding="utf-8",
     )
 
@@ -883,7 +1198,10 @@ def main() -> None:
     if dirty:
         save_apps(apps)
 
-    write_root_index(apps)
+    # Public surface: rebuilt every run, same window as the page list.
+    write_home(apps)
+    create_roster(apps)
+    print(f"roster: {len(roster(apps))} of {ROSTER_MAX} listed")
     print("done")
 
 
