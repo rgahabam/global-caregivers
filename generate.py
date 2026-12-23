@@ -17,9 +17,10 @@ Set "archived": true to drop someone off the roster while keeping their page.
 
 The public roster is a fixed 46 numbered lines out of 50 slots, so the open
 place is always visible. It lives on its own page (applicants.html); the home
-page only links to it. A new applicant enters at the tail and the earliest
-falls off once the list is full. The link list on the page is the same window
-in the same order, and the PDF is that same window.
+page only links to it. Roster order is the file order, so an appended record is
+always the next number: at 46 the first entry drops off, the rest move up one
+place, and the newcomer lands on 46. The link list on the page is the same
+window in the same order, and the PDF is that same window.
 
 Each applicant's own page sits behind a password generated at intake and printed
 to the console so the office can send it. The roster is public and shows nothing
@@ -106,9 +107,10 @@ START_LEAD = 5
 
 STAGE_MODEL = 2
 
-# The roster is a fixed block of lines inside a larger pool of slots. Newest
-# entry joins the tail, the earliest falls off. The page list and the PDF are
-# always the same window.
+# The roster is a fixed block of lines inside a larger pool of slots. The file
+# order is the intake order: an appended record is the next line, the earliest
+# falls off once the block is full, and every remaining name moves up one
+# place. The page list and the PDF are always the same window.
 ROSTER_MAX = 46
 SLOTS_TOTAL = 50
 
@@ -253,20 +255,16 @@ def _ticket(v: dict) -> str:
 
 
 def roster(apps: list[dict]) -> list[dict]:
-    """The public window: live applicants only, newest last, capped at 46.
+    """The public window: live applicants, in the order they were added.
 
-    Ordered by intake date, then by position in the file, so whoever was added
-    last is always the most recent line - even if the JSON was edited by hand.
-    Once the window is full, the entry at position 01 rolls off and the new
-    name lands at 46.
+    The array order in applicants.json is the intake order, so a record
+    appended by --add is always the next line. Once the window is full the
+    first entry drops off, every remaining name moves up one place, and the
+    newcomer lands on 46. Numbers are positional, so the shift renumbers
+    itself on both the page and the PDF.
     """
-    live = [
-        (v.get("issued", ""), i, v)
-        for i, v in enumerate(apps)
-        if not v.get("archived")
-    ]
-    live.sort(key=lambda row: (row[0], row[1]))
-    return [v for _, _, v in live][-ROSTER_MAX:]
+    live = [v for v in apps if not v.get("archived")]
+    return live[-ROSTER_MAX:]
 
 
 def status(v: dict) -> str:
@@ -669,7 +667,12 @@ def create_arrival(v: dict, flight: date) -> None:
 
 
 def create_roster(apps: list[dict]) -> None:
-    """Public numbered roster. Always ROSTER_MAX lines so open slots stay visible."""
+    """Public numbered roster. Every live applicant in the window gets a line.
+
+    Numbers are positional: the newest record sits on the last filled line, and
+    when the window is full the earliest drops off so everyone else moves up a
+    place. Blank lines below the last name keep the open places visible.
+    """
     rows = roster(apps)
     pdf = Doc("Applicants")
     pdf.ref = "ROSTER"
@@ -685,13 +688,14 @@ def create_roster(apps: list[dict]) -> None:
         pdf.cell(w, 6, label, fill=True, align="C" if label != "NAME" else "L")
     pdf.ln(6)
     pdf.set_text_color(0, 0, 0)
-    pdf.set_font(FAMILY, "", 8.5)
 
     for i in range(1, ROSTER_MAX + 1):
         v = rows[i - 1] if i <= len(rows) else None
         pdf.set_fill_color(240, 242, 246) if i % 2 == 0 else pdf.set_fill_color(255, 255, 255)
+        pdf.set_font(FAMILY, "B" if v else "", 8.5)
         pdf.cell(widths[0], 4.4, f"{i:02d}", fill=True, align="C")
         pdf.cell(widths[1], 4.4, v["name"][:40] if v else "", fill=True)
+        pdf.set_font(FAMILY, "", 8.5)
         pdf.cell(widths[2], 4.4, str(v["age"]) if v else "", fill=True, align="C")
         pdf.cell(widths[3], 4.4, v["city"][:26] if v else "", fill=True)
         pdf.ln(4.4)
@@ -818,7 +822,6 @@ padding:.28rem .6rem;border-radius:3px;margin-bottom:1rem}
 border-radius:4px;font:inherit}
 #f input:focus{outline:2px solid #12203a;outline-offset:1px}
 """
-
 def write_applicant_page(v: dict) -> None:
     d = OUT_DIR / folder(v)
     stage = int(v.get("stage", 1))
