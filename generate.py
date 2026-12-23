@@ -667,8 +667,8 @@ def create_roster(apps: list[dict]) -> None:
     pdf.add_page()
     pdf.h1("APPLICANTS", 13)
 
-    widths = (14, 86, 18, 52)
-    heads = ("#", "NAME", "AGE", "CITY")
+    widths = (12, 66, 12, 42, 38)
+    heads = ("#", "NAME", "AGE", "CITY", "STATUS")
     pdf.set_font(FAMILY, "B", 8)
     pdf.set_fill_color(NAVY[0], NAVY[1], NAVY[2])
     pdf.set_text_color(255, 255, 255)
@@ -682,10 +682,19 @@ def create_roster(apps: list[dict]) -> None:
         v = rows[i - 1] if i <= len(rows) else None
         pdf.set_fill_color(240, 242, 246) if i % 2 == 0 else pdf.set_fill_color(255, 255, 255)
         pdf.cell(widths[0], 4.4, f"{i:02d}", fill=True, align="C")
-        pdf.cell(widths[1], 4.4, v["name"][:40] if v else "", fill=True)
+        pdf.cell(widths[1], 4.4, v["name"][:34] if v else "", fill=True)
         pdf.cell(widths[2], 4.4, str(v["age"]) if v else "", fill=True, align="C")
-        pdf.cell(widths[3], 4.4, v["city"][:26] if v else "", fill=True)
-        pdf.ln(4.4)
+        pdf.cell(widths[3], 4.4, v["city"][:22] if v else "", fill=True)
+        if v:
+            label = status(v)
+            ink = GREEN if label == "APPROVED" else MUTED
+            pdf.set_font(FAMILY, "B", 7.5)
+            pdf.set_text_color(ink[0], ink[1], ink[2])
+            pdf.cell(widths[4], 4.4, label, fill=True, align="C")
+            pdf.set_font(FAMILY, "", 8.5)
+            pdf.set_text_color(0, 0, 0)
+        else:
+            pdf.cell(widths[4], 4.4, "", fill=True)
 
     pdf.output(OUT_DIR / "approved.pdf")
 
