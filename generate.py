@@ -667,37 +667,60 @@ def create_roster(apps: list[dict]) -> None:
     pdf.add_page()
     pdf.h1("APPLICANTS", 13)
 
-    widths = (12, 66, 12, 42, 38)
+    # 160 mm total, inside the 170 mm text block, so no cell can tip past the
+    # right margin even if the font metrics change.
+    widths = (10, 62, 12, 42, 34)
     heads = ("#", "NAME", "AGE", "CITY", "STATUS")
-    pdf.set_font(FAMILY, "B", 8)
-    pdf.set_fill_color(NAVY[0], NAVY[1], NAVY[2])
-    pdf.set_text_color(255, 255, 255)
-    for w, label in zip(widths, heads):
-        pdf.cell(w, 6, label, fill=True, align="C" if label != "NAME" else "L")
-    pdf.ln(6)
-    pdf.set_text_color(0, 0, 0)
-    pdf.set_font(FAMILY, "", 8.5)
+    aligns = ("C", "L", "C", "L", "C")
+    row_h = 4.6
+
+    def table_head() -> None:
+        pdf.set_font(FAMILY, "B", 8)
+        pdf.set_fill_color(NAVY[0], NAVY[1], NAVY[2])
+        pdf.set_text_color(255, 255, 255)
+        pdf.set_draw_color(190, 196, 208)
+        for w, label, align in zip(widths, heads, aligns):
+            pdf.cell(w, 6, label, border=1, fill=True, align=align)
+        pdf.ln(6)
+        pdf.set_text_color(0, 0, 0)
+        pdf.set_font(FAMILY, "", 8.5)
+
+    table_head()
 
     for i in range(1, ROSTER_MAX + 1):
+        # Break before the row, not inside it, and reprint the column heads.
+        if pdf.get_y() + row_h > pdf.page_break_trigger:
+            pdf.add_page()
+            pdf.set_text_color(0, 0, 0)
+            table_head()
+
         v = rows[i - 1] if i <= len(rows) else None
-        pdf.set_fill_color(240, 242, 246) if i % 2 == 0 else pdf.set_fill_color(255, 255, 255)
-        pdf.cell(widths[0], 4.4, f"{i:02d}", fill=True, align="C")
-        pdf.cell(widths[1], 4.4, v["name"][:34] if v else "", fill=True)
-        pdf.cell(widths[2], 4.4, str(v["age"]) if v else "", fill=True, align="C")
-        pdf.cell(widths[3], 4.4, v["city"][:22] if v else "", fill=True)
+        if i % 2 == 0:
+            pdf.set_fill_color(240, 242, 246)
+        else:
+            pdf.set_fill_color(255, 255, 255)
+        pdf.set_draw_color(214, 220, 230)
+
+        pdf.cell(widths[0], row_h, f"{i:02d}", border=1, fill=True, align="C")
+        pdf.cell(widths[1], row_h, v["name"][:34] if v else "", border=1, fill=True)
+        pdf.cell(widths[2], row_h, str(v["age"]) if v else "", border=1, fill=True, align="C")
+        pdf.cell(widths[3], row_h, v["city"][:22] if v else "", border=1, fill=True)
+
         if v:
             label = status(v)
             ink = GREEN if label == "APPROVED" else MUTED
             pdf.set_font(FAMILY, "B", 7.5)
             pdf.set_text_color(ink[0], ink[1], ink[2])
-            pdf.cell(widths[4], 4.4, label, fill=True, align="C")
+            # new_x/new_y here is what ends the row and returns to the margin.
+            pdf.cell(widths[4], row_h, label, border=1, fill=True, align="C",
+                     new_x=XPos.LMARGIN, new_y=YPos.NEXT)
             pdf.set_font(FAMILY, "", 8.5)
             pdf.set_text_color(0, 0, 0)
         else:
-            pdf.cell(widths[4], 4.4, "", fill=True)
+            pdf.cell(widths[4], row_h, "", border=1, fill=True,
+                     new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
     pdf.output(OUT_DIR / "approved.pdf")
-
 
 DOCS = [
     ("Job offer letter", "1_job_offer.pdf", 1),
