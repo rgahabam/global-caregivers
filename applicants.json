@@ -736,5 +736,23 @@
     "receipt_no": "OR-916609",
     "token": "3ijhr",
     "password": "jf8djpbkbw"
+  },
+  {
+    "name": "Juvy M. Lozano",
+    "passport": "P0059682C",
+    "address": "Patin-ay Prosperidad Agusan del",
+    "city": "Agusan del Sur",
+    "age": 45,
+    "dob": "19 October 1981",
+    "stage": 1,
+    "stage_v": 2,
+    "issued": "2026-12-27",
+    "revision": 1,
+    "lmia": "853343",
+    "app_ref": "APP-CA-2026-23483",
+    "file_no": "G2641842",
+    "receipt_no": "OR-308276",
+    "token": "tkgaa",
+    "password": "mva3masc9n"
   }
 ]
