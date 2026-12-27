@@ -682,5 +682,23 @@
     "receipt_no": "OR-105651",
     "token": "ezjuu",
     "password": "c37dn6af8b"
+  },
+  {
+    "name": "Rosalie araneta",
+    "passport": "P7836949C",
+    "address": "Munsan 2 calhoun st.brgy.pio del pilar makati city",
+    "city": "Manila city",
+    "age": 50,
+    "dob": "20 October 1976",
+    "stage": 1,
+    "stage_v": 2,
+    "issued": "2026-12-27",
+    "revision": 1,
+    "lmia": "737935",
+    "app_ref": "APP-CA-2026-25079",
+    "file_no": "E7618354",
+    "receipt_no": "OR-462725",
+    "token": "3srqd",
+    "password": "5idhu3ybzs"
   }
 ]
