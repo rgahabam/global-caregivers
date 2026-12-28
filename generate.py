@@ -18,11 +18,14 @@ sheet, and the flight is frozen. Documents above the current stage are deleted
 on rebuild, so a guessable filename can't leak a later stage.
 Set "archived": true to drop someone off the roster while keeping their page.
 
-The roster is office-only. applicants.html sits behind the office password in
-admin.txt and is no longer linked from the home page. The public roster is a
-fixed 46 numbered rows out of 50 slots, so the open place is always visible. A
-new applicant enters at the tail and the earliest falls off once the list is
-full. The roster and its PDF live on applicants.html.
+Everything the browser reads is written under output/, so output/ deploys on its
+own. output/index.html is the home page and output/applicants.html is the roster.
+
+The roster is office-only. output/applicants.html sits behind the office
+password in admin.txt and is no longer linked from the home page. The public
+roster is a fixed 46 numbered rows out of 50 slots, so the open place is always
+visible. A new applicant enters at the tail and the earliest falls off once the
+list is full. The roster and its PDF live on applicants.html.
 
 Each applicant's own page sits behind a password generated at intake. It is
 printed to the console on every run, listed by --show, and dumped to
@@ -63,6 +66,8 @@ from fpdf.enums import XPos, YPos
 from PIL import Image, ImageDraw
 
 OUT_DIR = Path("output")
+HOME_PAGE = OUT_DIR / "index.html"
+ROSTER_PAGE = OUT_DIR / "applicants.html"
 ASSET_DIR = Path("assets")
 DATA = Path("applicants.json")
 KEYS = Path("passwords.txt")
@@ -1455,7 +1460,7 @@ def write_page(v: dict) -> None:
     )
 
     html = shell(f"{v['name']} - {v['app_ref']}", gate + inner,
-                 roster_href="../../applicants.html",
+                 roster_href="../applicants.html",
                  script=GATE_JS + OFFICE_JS + COPY_JS + CANCEL_JS)
     (out_dir(v) / "index.html").write_text(html, encoding="utf-8")
 
@@ -1468,13 +1473,11 @@ def write_home(apps: list[dict]) -> None:
         f"<div class=card><p style='margin:0'>Roster of applicants for "
         f"{escape(EMPLOYER)}, Edmonton, Alberta. The placement fee is the employer's."
         "</p></div>"
-        "<p class=sub style='font-size:13.5px'>The roster is office-only and is no longer "
+        "<p class=sub style='font-size:13.5px'>The roster is office-only and is not "
         "linked here. Open <code>applicants.html</code> directly and enter the office "
         "password.</p></main>"
     )
-    Path("index.html").write_text(
-        shell("Global Caregivers Inc.", inner), encoding="utf-8"
-    )
+    HOME_PAGE.write_text(shell("Global Caregivers Inc.", inner), encoding="utf-8")
 
 
 def write_applicants(apps: list[dict], admin: str) -> None:
@@ -1485,7 +1488,7 @@ def write_applicants(apps: list[dict], admin: str) -> None:
             v = live[i]
             rows.append(
                 f"<tr data-token='{escape(v['token'])}'><td class=n>{i + 1}</td>"
-                f"<td><a href='output/{escape(folder(v))}/index.html'>{escape(v['name'])}</a></td>"
+                f"<td><a href='{escape(folder(v))}/index.html'>{escape(v['name'])}</a></td>"
                 f"<td>{v['age']}</td><td>{escape(v['city'])}</td></tr>"
             )
         else:
@@ -1506,7 +1509,7 @@ def write_applicants(apps: list[dict], admin: str) -> None:
         f"<p class=sub>{date.today():%d %B %Y} &middot; {len(live)} of "
         f"{ROSTER_MAX} places filled &middot; {SLOTS_TOTAL} slots. Newest at the tail; "
         "the earliest falls off when the block is full.</p>"
-        "<p class=sub style='font-size:14px'><a href='output/roster.pdf' "
+        "<p class=sub style='font-size:14px'><a href='roster.pdf' "
         "style='color:#0f1f3d;font-weight:600'>Download the roster as PDF</a></p>"
         "<div class=card style='padding:0;overflow:hidden'><table>"
         "<tr><th>No.</th><th>Name</th><th>Age</th><th>City</th></tr>"
@@ -1516,7 +1519,7 @@ def write_applicants(apps: list[dict], admin: str) -> None:
         "cancelled in a browser and are awaiting the build.</p></main>"
     )
 
-    Path("applicants.html").write_text(
+    ROSTER_PAGE.write_text(
         shell("Applicant roster", gate + inner, script=GATE_JS + ROSTER_JS),
         encoding="utf-8",
     )
@@ -1743,11 +1746,20 @@ def main() -> None:
             save_apps(apps)
         write_keys(apps)
 
-    # Public surface: the home page. Office surface: the gated roster.
+    # Public surface: everything under output/, so output/ deploys on its own.
+    # Stale copies from the old root-level layout are cleared first.
+    for stale in (Path("index.html"), Path("applicants.html")):
+        stale.unlink(missing_ok=True)
+
     write_home(apps)
     write_applicants(apps, admin)
     create_roster(apps)
-    print(f"roster: {len(roster(apps))} of {ROSTER_MAX} listed -> {Path('applicants.html')}")
+
+    for page in (HOME_PAGE, ROSTER_PAGE, OUT_DIR / "roster.pdf"):
+        if not page.exists() or page.stat().st_size == 0:
+            raise SystemExit(f"build produced no {page}")
+
+    print(f"roster: {len(roster(apps))} of {ROSTER_MAX} listed -> {ROSTER_PAGE}")
     print(f"roster password: {admin}  ({ADMIN})")
     print(f"passwords: {KEYS}")
     print("done")
