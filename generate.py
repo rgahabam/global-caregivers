@@ -22,22 +22,23 @@ Set "archived": true to drop someone off the roster while keeping their page.
 
 The roster is a fixed 46 numbered rows out of 50 slots, so the open place is
 always visible. A new applicant enters at the tail and the earliest falls off
-once the list is full. The roster page and its PDF are office-gated; nothing
+once the list is full. The roster page and its PDF are password-gated; nothing
 public links past the password box.
 
 Each applicant's own page sits behind a password generated at intake. It is
 printed to the console on every run, listed by --show, and dumped to
 passwords.txt at the repo root.
 
-Two office passwords are generated on the first run and kept in admin.txt at
-the repo root, each on its own labelled line:
+Two office passwords live in admin.txt at the repo root:
 
-  office  unlocks the LMIA file and the roster links on every profile.
-  roster  opens applicants.html and its PDF.
+  office: <password>    unlocks the LMIA file and the roster links on a profile
+  roster: <password>    opens applicants.html and its PDF, and nothing else
 
-They are separate secrets, so handing out roster access does not hand out the
-LMIA file. Delete admin.txt and the next run issues both anew. Keep it off the
-web root.
+The file is the office's to keep, but the values are filled for you: any blank
+or missing line is issued a fresh password on the next run and written straight
+back into the file. Replace either value with your own whenever you like and it
+is left alone. The two are separate secrets, so roster access does not carry
+the LMIA file. Keep the file off the web root.
 
 The placement fee is the employer's. The worker pays processing (stage 1) and
 IRCC's own charges (stage 2), which are held and returned on arrival. Only the
@@ -91,7 +92,7 @@ LICENSE_VALID_UNTIL = date(2032, 7, 24)
 ADDRESS = "Suite 205, Legaspi Tower, 1000 Roxas Blvd., Manila"
 TEL = "(02) 8123-4567"
 
-# Filled at start-up from admin.txt, generated there on the first run.
+# Read from admin.txt at start-up, issued into it when blank.
 # OFFICE opens the LMIA file and roster links on a profile.
 # ROSTER opens applicants.html and its PDF, and nothing else.
 OFFICE_PASSWORD = ""
@@ -255,48 +256,52 @@ def password() -> str:
 
 
 def _admin_read() -> dict[str, str]:
-    """admin.txt as a keyed map. A bare first line is a legacy office password."""
+    """admin.txt as {office, roster}. Keys accept 'office:' or 'office password:'."""
     vals: dict[str, str] = {}
     if not ADMIN.exists():
         return vals
     for line in ADMIN.read_text(encoding="utf-8").splitlines():
         line = line.strip()
-        if not line or line.startswith("#"):
+        if not line or line.startswith("#") or ":" not in line:
             continue
-        if ":" in line:
-            key, value = line.split(":", 1)
-            if value.strip():
-                vals[key.strip().lower()] = value.strip()
-        elif "office" not in vals:
-            vals["office"] = line
+        key, value = line.split(":", 1)
+        key = re.sub(r"\s*password$", "", key.strip().lower()).strip()
+        if key in ("office", "roster") and value.strip():
+            vals[key] = value.strip()
     return vals
 
 
 def _admin_write(vals: dict[str, str]) -> None:
     ADMIN.write_text(
-        f"office password: {vals['office']}\n"
-        f"roster password: {vals['roster']}\n"
+        f"office: {vals['office']}\n"
+        f"roster: {vals['roster']}\n"
         "\n"
+        "# Blank lines are filled with a fresh password on the next run.\n"
+        "# Replace a value with your own and it is left alone.\n"
         "# office - unlocks the LMIA file and the roster links on a profile.\n"
         "# roster - opens applicants.html and its PDF, and nothing else.\n"
         "# Separate on purpose: roster access does not carry the LMIA file.\n"
-        "# Delete this file to issue both anew on the next run.\n"
-        "# Keep it off the web root.\n",
+        "# Keep this file off the web root.\n",
         encoding="utf-8",
     )
 
 
 def load_secrets() -> None:
-    """Fill both office passwords, generating and storing any that are missing."""
+    """Read both office passwords, issuing and writing back any that are blank."""
     global OFFICE_PASSWORD, ROSTER_PASSWORD
     vals = _admin_read()
     missing = [k for k in ("office", "roster") if not vals.get(k)]
-    for key in missing:
-        vals[key] = password()
     if missing:
+        for key in missing:
+            vals[key] = password()
         _admin_write(vals)
+        print(f"issued {' and '.join(missing)} in {ADMIN}")
     OFFICE_PASSWORD = vals["office"]
     ROSTER_PASSWORD = vals["roster"]
+    short = [k for k in ("office", "roster") if len(vals[k]) < 6]
+    if short:
+        print(f"WARNING: {' and '.join(short)} in {ADMIN} "
+              f"{'is' if len(short) == 1 else 'are'} under 6 characters.")
 
 
 def folder(v: dict) -> str:
@@ -1830,6 +1835,5 @@ def main() -> None:
     print(f"passwords: {KEYS}")
     print("done")
 
-
-if __name__ == "__main__":
-    main()
+    if name == "main":
+main()
