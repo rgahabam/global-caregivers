@@ -31,8 +31,8 @@ passwords.txt at the repo root. The roster is public and shows nothing but
 number, name, age and city.
 
 Inside each page there is a second, office-held password. Behind it sit the
-LMIA file, the roster links and the verification record. The applicant never
-gets that password, so the LMIA sheet and the roster never appear on their side.
+LMIA file and the roster links. The applicant never gets that password, so the
+LMIA sheet and the roster never appear on their side.
 
 The placement fee is the employer's. The worker pays processing (stage 1) and
 IRCC's own charges (stage 2), which are held and returned on arrival. Only the
@@ -85,8 +85,8 @@ LICENSE_VALID_UNTIL = date(2032, 7, 24)
 ADDRESS = "Suite 205, Legaspi Tower, 1000 Roxas Blvd., Manila"
 TEL = "(02) 8123-4567"
 
-# Office-held. Unlocks the LMIA file, the roster links and the verification
-# record on each profile. Change it here; the pages pick it up on rebuild.
+# Office-held. Unlocks the LMIA file and the roster links on each profile.
+# Change it here; the pages pick it up on rebuild.
 OFFICE_PASSWORD = "northernpines-control-2026"
 
 # One rate, dated, printed on the offer. The peso figures are the contract;
@@ -1149,12 +1149,18 @@ box-shadow:0 8px 18px -12px rgba(15,27,48,.5)}
 .doclist .n{margin-left:auto;font:600 .7rem/1 ui-monospace,monospace;
 letter-spacing:.06em;color:#8b97ad;background:#f3f5f9;border-radius:5px;
 padding:.32rem .45rem}
-.verify{display:grid;gap:.5rem;margin:1.1rem 0}
-.verify div{display:flex;justify-content:space-between;border-bottom:1px dashed #e6eaf2;
-padding-bottom:.5rem;font-size:.92rem}
-.verify dt{color:#67748d}
-.verify dd{margin:0;font-weight:700;color:#0d6b3a}
-.verify dd::before{content:"\\2713\\00a0"}
+.ident{display:flex;gap:.9rem;align-items:center;flex-wrap:wrap}
+.avatar{width:64px;height:64px;flex:0 0 64px;border-radius:50%;background:#eef1f8;
+border:1px solid #dfe5f0;display:grid;place-items:center}
+.avatar svg{width:34px;height:34px;fill:none;stroke:#93a1b8;stroke-width:3.2;
+stroke-linecap:round}
+.verify{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;
+gap:.28rem}
+.verify li{font-size:.76rem;font-weight:600;color:#0d6b3a;display:flex;
+align-items:center;gap:.35rem}
+.verify li::before{content:"\\2713";display:grid;place-items:center;
+width:.95rem;height:.95rem;border-radius:50%;background:#e6f5ec;font-size:.6rem}
+.appref{display:inline-block;margin-top:1.1rem}
 .office{border-style:dashed;border-color:#cdd6e6;background:#fbfcfe}
 .btn.danger{background:#c8102e;color:#fff;border:1px solid #c8102e}
 .btn.danger:hover{background:#a80d26;text-decoration:none}
@@ -1217,21 +1223,30 @@ def write_applicant_page(v: dict) -> None:
 <div id="gate" class="panel">
 <span class="chip">Private file</span>
 <h1>Password required</h1>
-<p class="muted">This page is not public. Enter the password the office sent you.</p>
-<form id="f"><input id="pw" type="password" autocomplete="off" autofocus>
+<form id="f"><input id="pw" type="password" placeholder="Insert password"
+autocomplete="off" autofocus>
 <button class="btn p" type="submit">Open</button></form>
 <p class="err" id="err"></p>
 </div>
 <div id="body" hidden>
 <div class="panel">
 <div class="head">
-<div>
-<span class="chip">Application {escape(v["app_ref"])}</span>
-<h1>{escape(v["name"])}</h1>
-<p class="muted">{escape(v["city"])} · age {v["age"]} · passport {escape(v["passport"])}</p>
+<div class="ident">
+<div class="avatar" aria-hidden="true">
+<svg viewBox="0 0 64 64"><circle cx="32" cy="23" r="11"/>
+<path d="M11 57c0-11.5 9.4-18 21-18s21 6.5 21 18"/></svg>
+</div>
+<ul class="verify">
+<li>Passport verified</li>
+<li>Birth certificate verified</li>
+<li>Password verified</li>
+</ul>
 </div>
 <span class="badge {badge}">{label}</span>
 </div>
+<span class="chip appref">Application {escape(v["app_ref"])}</span>
+<h1>{escape(v["name"])}</h1>
+<p class="muted">{escape(v["city"])} · age {v["age"]} · passport {escape(v["passport"])}</p>
 </div>
 <div class="panel">
 <h2>Released documents</h2>
@@ -1242,17 +1257,14 @@ here as they are cleared. Balance and remaining steps are stated in each documen
 </div>
 <div class="panel office">
 <span class="chip">Office only</span>
-<h2>File control</h2>
-<p class="muted">The office holds this password. The LMIA file, the roster and the
-verification record sit behind it.</p>
-<form id="ogate"><input id="opw" type="password" autocomplete="off">
+<h2>LMIA File</h2>
+<p class="muted">The office holds this password. The LMIA file and the roster sit
+behind it.</p>
+<form id="ogate"><input id="opw" type="password" placeholder="Insert password"
+autocomplete="off">
 <button class="btn p" type="submit">Unlock</button></form>
 <p class="err" id="oerr"></p>
 <div id="obody" hidden>
-<dl class="verify">
-<div><dt>Passport</dt><dd>verified</dd></div>
-<div><dt>Birth certificate</dt><dd>verified</dd></div>
-</dl>
 <ul class="doclist">{office_links}<li><a href="../applicants.html">Public roster
 (page)</a><span class="n">HTML</span></li>
 <li><a href="../approved.pdf">Public roster (PDF)</a><span class="n">PDF</span></li></ul>
