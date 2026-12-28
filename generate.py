@@ -29,16 +29,14 @@ Each applicant's own page sits behind a password generated at intake. It is
 printed to the console on every run, listed by --show, and dumped to
 passwords.txt at the repo root.
 
-Two office passwords live in admin.txt at the repo root:
+Two office passwords are fixed in this file, next to the agency constants:
 
-  office: <password>    unlocks the LMIA file and the roster links on a profile
-  roster: <password>    opens applicants.html and its PDF, and nothing else
+  OFFICE_PASSWORD  unlocks the LMIA file and the roster links on a profile
+  ROSTER_PASSWORD  opens applicants.html and its PDF, and nothing else
 
-The file is the office's to keep, but the values are filled for you: any blank
-or missing line is issued a fresh password on the next run and written straight
-back into the file. Replace either value with your own whenever you like and it
-is left alone. The two are separate secrets, so roster access does not carry
-the LMIA file. Keep the file off the web root.
+They are separate so roster access does not carry the LMIA file. Nothing is
+generated and no extra file is needed - edit the two constants to change them,
+then rebuild.
 
 The placement fee is the employer's. The worker pays processing (stage 1) and
 IRCC's own charges (stage 2), which are held and returned on arrival. Only the
@@ -71,7 +69,6 @@ OUT_DIR = Path("output")
 ASSET_DIR = Path("assets")
 DATA = Path("applicants.json")
 KEYS = Path("passwords.txt")
-ADMIN = Path("admin.txt")
 LOGO = ASSET_DIR / "logo.png"
 SIG = ASSET_DIR / "signature.png"
 SIG2 = ASSET_DIR / "signature2.png"
@@ -92,11 +89,11 @@ LICENSE_VALID_UNTIL = date(2032, 7, 24)
 ADDRESS = "Suite 205, Legaspi Tower, 1000 Roxas Blvd., Manila"
 TEL = "(02) 8123-4567"
 
-# Read from admin.txt at start-up, issued into it when blank.
+# Fixed office passwords. Change them here and rebuild.
 # OFFICE opens the LMIA file and roster links on a profile.
 # ROSTER opens applicants.html and its PDF, and nothing else.
-OFFICE_PASSWORD = ""
-ROSTER_PASSWORD = ""
+OFFICE_PASSWORD = "GCI-office-2026"
+ROSTER_PASSWORD = "GCI-roster-2026"
 
 # One rate, dated, printed on the offer. The peso figures are the contract;
 # the CAD lines are informational, so FX drift is not passed on later.
@@ -253,55 +250,6 @@ def token() -> str:
 def password() -> str:
     """Per-applicant page password. Sent by the office, never printed on a page."""
     return "".join(secrets.choice(PASSWORD_ALPHABET) for _ in range(10))
-
-
-def _admin_read() -> dict[str, str]:
-    """admin.txt as {office, roster}. Keys accept 'office:' or 'office password:'."""
-    vals: dict[str, str] = {}
-    if not ADMIN.exists():
-        return vals
-    for line in ADMIN.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or ":" not in line:
-            continue
-        key, value = line.split(":", 1)
-        key = re.sub(r"\s*password$", "", key.strip().lower()).strip()
-        if key in ("office", "roster") and value.strip():
-            vals[key] = value.strip()
-    return vals
-
-
-def _admin_write(vals: dict[str, str]) -> None:
-    ADMIN.write_text(
-        f"office: {vals['office']}\n"
-        f"roster: {vals['roster']}\n"
-        "\n"
-        "# Blank lines are filled with a fresh password on the next run.\n"
-        "# Replace a value with your own and it is left alone.\n"
-        "# office - unlocks the LMIA file and the roster links on a profile.\n"
-        "# roster - opens applicants.html and its PDF, and nothing else.\n"
-        "# Separate on purpose: roster access does not carry the LMIA file.\n"
-        "# Keep this file off the web root.\n",
-        encoding="utf-8",
-    )
-
-
-def load_secrets() -> None:
-    """Read both office passwords, issuing and writing back any that are blank."""
-    global OFFICE_PASSWORD, ROSTER_PASSWORD
-    vals = _admin_read()
-    missing = [k for k in ("office", "roster") if not vals.get(k)]
-    if missing:
-        for key in missing:
-            vals[key] = password()
-        _admin_write(vals)
-        print(f"issued {' and '.join(missing)} in {ADMIN}")
-    OFFICE_PASSWORD = vals["office"]
-    ROSTER_PASSWORD = vals["roster"]
-    short = [k for k in ("office", "roster") if len(vals[k]) < 6]
-    if short:
-        print(f"WARNING: {' and '.join(short)} in {ADMIN} "
-              f"{'is' if len(short) == 1 else 'are'} under 6 characters.")
 
 
 def folder(v: dict) -> str:
@@ -1743,7 +1691,6 @@ def main() -> None:
 
     ensure_assets()
     OUT_DIR.mkdir(exist_ok=True)
-    load_secrets()
     apps, dirty = load_apps()
 
     if args.show:
@@ -1752,8 +1699,8 @@ def main() -> None:
         write_keys(apps)
         for v in apps:
             print(f"{v['name']:<28} {folder(v):<30} {v['password']}")
-        print(f"\noffice password: {OFFICE_PASSWORD}  ({ADMIN})")
-        print(f"roster password: {ROSTER_PASSWORD}  ({ADMIN})")
+        print(f"\noffice password: {OFFICE_PASSWORD}")
+        print(f"roster password: {ROSTER_PASSWORD}")
         return
 
     if date.today() > LICENSE_VALID_UNTIL:
@@ -1830,8 +1777,8 @@ def main() -> None:
     write_applicants(apps)
     create_roster(apps)
     print(f"roster: {len(roster(apps))} of {ROSTER_MAX} listed")
-    print(f"office password: {OFFICE_PASSWORD}  ({ADMIN})")
-    print(f"roster password: {ROSTER_PASSWORD}  ({ADMIN})")
+    print(f"office password: {OFFICE_PASSWORD}")
+    print(f"roster password: {ROSTER_PASSWORD}")
     print(f"passwords: {KEYS}")
     print("done")
 
