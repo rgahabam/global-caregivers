@@ -57,6 +57,7 @@ import random
 import re
 import secrets
 import shutil
+from base64 import b64encode
 from datetime import date, datetime, timedelta
 from html import escape
 from pathlib import Path
@@ -918,7 +919,7 @@ def create_lmia(v: dict, apps: list[dict]) -> None:
              "https://www.canada.ca/en/immigration-refugees-citizenship/services/"
              "work-canada.html")
     pdf.ln(3)
-    pdf.head("FOREIGN WORKER RIGHTS")
+    pdf.head("FOREIGN WORKERRIGHTS")
     pdf.para("To obtain information on the rights of people temporarily working in Canada, "
              "see Understand Your Rights Foreign Workers at "
              "https://www.canada.ca/en/immigration-refugees-citizenship/services/"
@@ -1106,8 +1107,10 @@ def build(v: dict, apps: list[dict]) -> bool:
         v["start_date"] = (date.fromisoformat(v["offer_date"]) + timedelta(days=45)).isoformat()
         dirty = True
 
-    create_lmia(v, apps)
-    create_job_offer(v, date.fromisoformat(v["offer_date"]), start_text(v))
+    if stage >= 1:
+        create_lmia(v, apps)
+    if stage >= 1:
+        create_job_offer(v, date.fromisoformat(v["offer_date"]), start_text(v))
     if stage >= 2:
         create_receipt(v, date.fromisoformat(v["receipt_date"]))
     if stage >= 3:
@@ -1125,101 +1128,88 @@ def build(v: dict, apps: list[dict]) -> bool:
 # ---------------------------------------------------------------- html
 
 CSS = """
-:root{
-  --navy:#0f1f3d;--navy2:#1c3563;--ink:#141b2c;--muted:#5b6a86;--line:#e3e8f1;
-  --bg:#f5f7fb;--card:#ffffff;--red:#c8102e;--green:#0d7a45;
-  --r:14px;--shadow:0 1px 2px rgba(15,31,61,.05),0 10px 28px -16px rgba(15,31,61,.28);
-}
+:root{--navy:#12244a;--ink:#181e30;--muted:#4b5b7a;--line:#d8dde8;--red:#d80a1a;--green:#0e6e3c}
 *{box-sizing:border-box}
-body{margin:0;font:16px/1.6 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;
-  color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased}
-header{background:linear-gradient(135deg,var(--navy),var(--navy2));color:#fff;
-  padding:18px 20px;position:sticky;top:0;z-index:20;
-  box-shadow:0 2px 14px rgba(15,31,61,.22)}
-header .in{max-width:1000px;margin:0 auto;display:flex;justify-content:space-between;
-  align-items:center;gap:16px}
+body{margin:0;font:16px/1.55 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:#f4f6fa}
+header{background:var(--navy);color:#fff;padding:22px 20px}
+header .in{max-width:860px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;gap:16px}
+header a{color:#cfe0ff;text-decoration:none;font-size:14px}
+main{max-width:860px;margin:0 auto;padding:26px 20px 60px}
+h1{font-size:24px;margin:0 0 4px}
+h2{font-size:15px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:30px 0 10px}
+.card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin:0 0 16px}
+.badge{display:inline-block;font-size:12px;font-weight:700;letter-spacing:.08em;padding:4px 10px;border-radius:99px;border:1px solid currentColor}
+.ok{color:var(--green)}.wait{color:var(--muted)}
+dl{display:grid;grid-template-columns:180px 1fr;gap:8px 16px;margin:0;font-size:15px}
+dt{color:var(--muted)}
+dd{margin:0}
+ol.docs{list-style:none;margin:0;padding:0}
+ol.docs li{padding:11px 0;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:12px}
+ol.docs li:last-child{border:0}
+ol.docs a{color:var(--navy);font-weight:600;text-decoration:none;border-bottom:2px solid #cfe0ff}
+table{width:100%;border-collapse:collapse;font-size:15px;background:#fff}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line)}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}
+tr.open td{color:#9aa6bd}
+td.n{width:52px;color:var(--muted);font-variant-numeric:tabular-nums}
+footer{max-width:860px;margin:0 auto;padding:0 20px 50px;font-size:13px;color:var(--muted)}
+#gate,#ogate{max-width:360px;margin:70px auto;background:#fff;border:1px solid var(--line);border-radius:10px;padding:26px}
+#ogate{margin:0;padding:0;border:0;max-width:none}
+#gate input,#ogate input{width:100%;padding:10px;border:1px solid var(--line);border-radius:6px;font-size:15px;margin:10px 0}
+#gate button,#ogate button{width:100%;padding:10px;border:0;border-radius:6px;background:var(--navy);color:#fff;font-size:15px;cursor:pointer}
+#err,#oerr{color:var(--red);font-size:14px;min-height:20px}
+
+/* --- modern profile layer, appended so the base rules above stay intact --- */
+:root{--line2:#e3e8f1;--shadow:0 1px 2px rgba(18,36,74,.05),0 10px 28px -16px rgba(18,36,74,.28);--r2:14px}
+header{background:linear-gradient(135deg,#12244a,#1c3563);position:sticky;top:0;z-index:20;box-shadow:0 2px 14px rgba(18,36,74,.22);padding:18px 20px}
 header strong{font-size:15px;letter-spacing:.01em}
-header a{color:#c7d9ff;text-decoration:none;font-size:13px;font-weight:600;
-  border-bottom:1px solid rgba(199,217,255,.35);padding-bottom:1px}
+header a{font-size:13px;font-weight:600;border-bottom:1px solid rgba(207,224,255,.35);padding-bottom:1px}
 header a:hover{color:#fff;border-color:#fff}
-main{max-width:1000px;margin:0 auto;padding:28px 20px 70px}
+main{max-width:1000px;padding:28px 20px 70px}
 h1{font-size:29px;line-height:1.15;margin:0 0 6px;letter-spacing:-.02em}
-h2{font-size:12px;text-transform:uppercase;letter-spacing:.11em;color:var(--muted);
-  margin:26px 0 10px;font-weight:700}
+h2{font-size:12px;letter-spacing:.11em;margin:26px 0 10px;font-weight:700}
 h2:first-child{margin-top:0}
-.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);
-  padding:20px 22px;margin:0 0 16px;box-shadow:var(--shadow);position:relative}
-.card:hover{box-shadow:0 2px 4px rgba(15,31,61,.06),0 16px 36px -18px rgba(15,31,61,.32)}
-.pill{display:inline-block;font-size:11.5px;font-weight:700;letter-spacing:.07em;
-  padding:3px 9px;border-radius:99px;border:1px solid currentColor;
-  text-transform:uppercase;vertical-align:2px}
+.card{border:1px solid var(--line2);border-radius:var(--r2);padding:20px 22px;box-shadow:var(--shadow);position:relative;transition:box-shadow .18s}
+.card:hover{box-shadow:0 2px 4px rgba(18,36,74,.06),0 16px 36px -18px rgba(18,36,74,.32)}
+.sub{color:var(--muted);margin:0 0 2px;font-size:14.5px}
+.hint{color:var(--muted);font-size:13.5px}
+dl{grid-template-columns:132px 1fr;gap:9px 14px}
+dt{font-size:13.5px;padding-top:1px}
+dd{font-weight:500;word-break:break-word}
+dd.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px}
+ol.docs li{align-items:center;font-size:15px}
+ol.docs a{transition:border-color .15s}
+ol.docs a:hover{border-color:var(--navy)}
+.pill{display:inline-block;font-size:11.5px;font-weight:700;letter-spacing:.07em;padding:3px 9px;border-radius:99px;border:1px solid currentColor;text-transform:uppercase;vertical-align:2px}
 .pill.ok{color:var(--green);background:#eefaf3}
 .pill.wait{color:var(--muted);background:#f2f4f9}
-.badge{display:inline-block;font-size:12px;font-weight:700;letter-spacing:.1em;
-  padding:5px 12px;border-radius:99px;border:1px solid currentColor;text-transform:uppercase}
-.ok{color:var(--green)}.wait{color:var(--muted)}
-.sub{color:var(--muted);margin:0 0 2px;font-size:14.5px}
-dl{display:grid;grid-template-columns:132px 1fr;gap:9px 14px;margin:0;font-size:15px}
-dt{color:var(--muted);font-size:13.5px;padding-top:1px}
-dd{margin:0;font-weight:500;word-break:break-word}
-dd.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px}
-ol.docs{list-style:none;margin:0;padding:0}
-ol.docs li{padding:11px 0;border-bottom:1px solid var(--line);display:flex;
-  justify-content:space-between;align-items:center;gap:12px;font-size:15px}
-ol.docs li:last-child{border:0;padding-bottom:0}
-ol.docs a{color:var(--navy);font-weight:600;text-decoration:none;
-  border-bottom:2px solid #cfe0ff;transition:border-color .15s}
-ol.docs a:hover{border-color:var(--navy)}
-.tag{font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.08em;
-  background:#f2f4f9;border-radius:6px;padding:2px 7px}
+.tag{font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.08em;background:#f2f4f9;border-radius:6px;padding:2px 7px}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:0 18px;align-items:start}
 .cols>div{min-width:0}
-button{font:inherit;cursor:pointer;border-radius:10px;border:1px solid var(--line);
-  background:#fff;color:var(--ink);padding:9px 14px;font-size:14px;font-weight:600;
-  transition:background .15s,border-color .15s,transform .05s}
+button{font:inherit;cursor:pointer;border-radius:10px;border:1px solid var(--line2);background:#fff;color:var(--ink);padding:9px 14px;font-size:14px;font-weight:600;transition:background .15s,border-color .15s,transform .05s}
 button:hover{background:#f7f9fd;border-color:#c9d3e6}
 button:active{transform:translateY(1px)}
 button:disabled{opacity:.55;cursor:default}
-.ghost{font-size:12.5px;padding:5px 10px;color:var(--muted);font-weight:600;
-  position:absolute;top:14px;right:14px}
+.ghost{font-size:12.5px;padding:5px 10px;color:var(--muted);font-weight:600;position:absolute;top:14px;right:14px}
 .ghost:hover{color:var(--navy)}
 .danger{background:var(--red);border-color:var(--red);color:#fff}
 .danger:hover{background:#a90d27;border-color:#a90d27}
 .actbar{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0 4px}
-table{width:100%;border-collapse:collapse;font-size:15px;background:#fff}
-th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line)}
-th{font-size:11.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);
-  background:#fafbfe}
-tr:last-child td{border-bottom:0}
-tr.open td{color:#9aa6bd;font-style:italic}
+#gate{max-width:370px;margin:76px auto;border-radius:var(--r2);box-shadow:var(--shadow)}
+#gate input{padding:11px 12px;border-radius:9px;background:#fbfcfe}
+#gate input:focus,#ogate input:focus{outline:2px solid #b9cdf5;outline-offset:1px;border-color:#b9cdf5}
+#gate button{padding:11px}
 tr.gone td{opacity:.5}
 tr.gone a{text-decoration:line-through}
-td.n{width:56px;color:var(--muted);font-variant-numeric:tabular-nums;font-size:13.5px}
-footer{max-width:1000px;margin:0 auto;padding:0 20px 50px;font-size:13px;color:var(--muted)}
-#gate{max-width:370px;margin:76px auto;background:#fff;border:1px solid var(--line);
-  border-radius:var(--r);padding:26px;box-shadow:var(--shadow)}
-#ogate{position:relative}
-#gate input,#ogate input{width:100%;padding:11px 12px;border:1px solid var(--line);
-  border-radius:9px;font-size:15px;margin:12px 0 6px;background:#fbfcfe}
-#gate input:focus,#ogate input:focus{outline:2px solid #b9cdf5;outline-offset:1px;
-  border-color:#b9cdf5}
-#gate button,#ogate button{width:100%;background:var(--navy);border-color:var(--navy);
-  color:#fff;padding:11px}
-#gate button:hover,#ogate button:hover{background:var(--navy2);border-color:var(--navy2)}
-#err,#oerr{color:var(--red);font-size:13.5px;min-height:19px;margin-bottom:8px}
-.veil{position:fixed;inset:0;background:rgba(15,31,61,.55);backdrop-filter:blur(2px);
-  display:flex;align-items:center;justify-content:center;padding:20px;z-index:50}
-.box{background:#fff;border-radius:18px;max-width:470px;width:100%;padding:26px;
-  box-shadow:0 24px 60px -20px rgba(0,0,0,.5)}
+th{background:#fafbfe;font-size:11.5px;letter-spacing:.08em}
+tr:last-child td{border-bottom:0}
+.veil{position:fixed;inset:0;background:rgba(18,36,74,.55);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;padding:20px;z-index:50}
+.box{background:#fff;border-radius:18px;max-width:470px;width:100%;padding:26px;box-shadow:0 24px 60px -20px rgba(0,0,0,.5)}
 .box h3{margin:0 0 10px;font-size:19px;letter-spacing:-.01em}
-.box p{margin:0 0 10px;font-size:14.5px;color:var(--ink)}
-.box .hint{color:var(--muted);font-size:13.5px}
-.box code{display:block;background:#f2f4f9;border:1px solid var(--line);
-  border-radius:9px;padding:11px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;
-  font-size:13px;margin:6px 0 18px;word-break:break-all;user-select:all}
+.box p{margin:0 0 10px;font-size:14.5px}
+.box code{display:block;background:#f2f4f9;border:1px solid var(--line2);border-radius:9px;padding:11px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;margin:6px 0 18px;word-break:break-all;user-select:all}
 .box .row{display:flex;gap:10px;justify-content:flex-end}
-.note{background:#fff6e6;border:1px solid #f0d9a8;border-radius:10px;padding:11px 14px;
-  font-size:14px;margin:0 0 16px}
+.note{background:#fff6e6;border:1px solid #f0d9a8;border-radius:10px;padding:11px 14px;font-size:14px;margin:0 0 16px}
 @media(max-width:760px){
   .cols{grid-template-columns:1fr}
   dl{grid-template-columns:118px 1fr}
@@ -1285,7 +1275,6 @@ CANCEL_JS = """
 const CANCEL_KEY='gci_cancelled';
 const cbtn=document.getElementById('cancel-btn');
 const modal=document.getElementById('modal');
-const cmdBox=document.getElementById('cmd');
 const note=document.getElementById('cancelled-note');
 
 function already(){
@@ -1330,13 +1319,15 @@ if(gone.length){
 
 def shell(title: str, inner: str, *, roster_href: str | None = None,
           script: str = "") -> str:
-    nav = (f"<a href='{escape(roster_href)}'>Roster</a>" if roster_href else "")
+    nav = f"<a href='{escape(roster_href)}'>Roster</a>" if roster_href else ""
     return (
         "<!doctype html><html lang=en><meta charset=utf-8>"
         "<meta name=viewport content='width=device-width,initial-scale=1'>"
         f"<title>{escape(title)}</title><style>{CSS}</style>"
-        f"<header><div class=in><strong>{escape(AGENCY)}</strong>{nav}</div></header>"
-        f"{inner}"
+        "<header><div class=in>"
+        f"<strong>{escape(AGENCY)}</strong>"
+        f"{nav}"
+        f"</div></header>{inner}"
         + (f"<script>{script}</script>" if script else "")
         + "</html>"
     )
@@ -1360,7 +1351,8 @@ def write_page(v: dict) -> None:
         for name in DOC_PLAN[stage]
     )
     locked = "".join(
-        f"<li>{escape(name[2:-4].replace('_', ' ').title())}<span class=tag>locked</span></li>"
+        f"<li>{escape(name[2:-4].replace('_', ' ').title())}"
+        f"<span class='tag wait'>locked</span></li>"
         for s in range(stage + 1, 5) for name in DOC_PLAN[s]
     )
     timeline = "".join(
@@ -1374,13 +1366,15 @@ def write_page(v: dict) -> None:
     )
     cmd = f'python generate.py --cancel "{v["name"]}"'
 
+    # Two equal halves so either side can be copied on its own.
     left = (
         "<div>"
-        "<h2>Identity</h2>"
-        "<div class=card id=identity>"
-        "<button class=ghost data-copy='#identity'>Copy details</button>"
+        "<h2>File</h2>"
+        "<div class=card id=file>"
+        "<button class=ghost data-copy='#file'>Copy details</button>"
         "<dl>"
-        f"<dt>Passport</dt><dd class=mono>{escape(v['passport'])} {_ver(v, 'passport_verified')}</dd>"
+        f"<dt>Passport</dt><dd class=mono>{escape(v['passport'])} "
+        f"{_ver(v, 'passport_verified')}</dd>"
         f"<dt>Birth certificate</dt><dd>{_ver(v, 'birth_cert_verified')}</dd>"
         f"<dt>Date of birth</dt><dd>{escape(v['dob'])}</dd>"
         f"<dt>Address</dt><dd>{escape(v['address'])}</dd>"
@@ -1409,8 +1403,8 @@ def write_page(v: dict) -> None:
         f"{timeline}{flight}</ol></div>"
         "<h2>Office copy</h2><div class=card id=office>"
         f"<div id=ogate data-hash='{hashlib.sha256(v['office_password'].encode()).hexdigest()}'>"
-        "<p class=hint style='margin:0 0 4px;font-size:13.5px'>Employer records. Office "
-        "password only - not the password above.</p>"
+        "<p class=hint style='margin:0 0 4px'>Employer records. Office password only - "
+        "not the password above.</p>"
         "<form id=of><input id=op type=password autocomplete=off placeholder='Office "
         "password'><div id=oerr></div><button>Unlock</button></form></div>"
         "<div id=obody hidden><ol class=docs><li>"
@@ -1424,7 +1418,7 @@ def write_page(v: dict) -> None:
         f"<h1>{escape(v['name'])}</h1>"
         f"<p><span class='badge {css_class}'>{label}</span></p>"
         f"<p class=sub>Ref {escape(v['app_ref'])} &middot; {escape(EMPLOYER)}</p>"
-        f"<div class=note id=cancelled-note hidden>Cancelled. Paste the copied command "
+        "<div class=note id=cancelled-note hidden>Cancelled. Paste the copied command "
         "into the terminal and run it to drop this name from the JSON and the roster "
         "PDF.</div>"
         "<div class=actbar>"
@@ -1434,7 +1428,7 @@ def write_page(v: dict) -> None:
         f"<div class=cols>{left}{right}</div>"
         "<p class=sub style='font-size:13.5px;margin-top:18px'>Documents above the current "
         "stage are removed on rebuild, so a guessable filename shows nothing early.</p>"
-        f"<div id=modal class=veil hidden>"
+        "<div id=modal class=veil hidden>"
         "<div class=box role=dialog aria-modal=true aria-labelledby=mtitle>"
         "<h3 id=mtitle>Cancel this application?</h3>"
         f"<p>This removes <strong>{escape(v['name'])}</strong> from "
@@ -1450,16 +1444,18 @@ def write_page(v: dict) -> None:
         "</main>"
     )
 
+    office = ""
+
     gate = (
         f"<div id=gate data-hash='{hashlib.sha256(v['password'].encode()).hexdigest()}'>"
         f"<strong>{escape(AGENCY)}</strong>"
-        "<p class=hint style='font-size:14px'>"
-        f"File {escape(v['app_ref'])}. Enter the password sent by the office.</p>"
+        f"<p class=hint style='font-size:14px'>File {escape(v['app_ref'])}. "
+        "Enter the password sent by the office.</p>"
         "<form id=f><input id=p type=password autocomplete=off placeholder=Password>"
         "<div id=err></div><button>Open file</button></form></div>"
     )
 
-    html = shell(f"{v['name']} - {v['app_ref']}", gate + inner,
+    html = shell(f"{v['name']} - {v['app_ref']}", gate + inner + office,
                  roster_href="../applicants.html",
                  script=GATE_JS + OFFICE_JS + COPY_JS + CANCEL_JS)
     (out_dir(v) / "index.html").write_text(html, encoding="utf-8")
@@ -1510,13 +1506,13 @@ def write_applicants(apps: list[dict], admin: str) -> None:
         f"{ROSTER_MAX} places filled &middot; {SLOTS_TOTAL} slots. Newest at the tail; "
         "the earliest falls off when the block is full.</p>"
         "<p class=sub style='font-size:14px'><a href='roster.pdf' "
-        "style='color:#0f1f3d;font-weight:600'>Download the roster as PDF</a></p>"
+        "style='color:#12244a;font-weight:600'>Download the roster as PDF</a></p>"
         "<div class=card style='padding:0;overflow:hidden'><table>"
         "<tr><th>No.</th><th>Name</th><th>Age</th><th>City</th></tr>"
         + "".join(rows) + "</table></div>"
-        "<p class=sub style='font-size:13.5px'>Number, name, age and city only. Each file "
-        "opens behind the password sent to that applicant. Rows struck through were "
-        "cancelled in a browser and are awaiting the build.</p></main>"
+        "<p class=sub style='font-size:13.5px'>Number, name, age and city only. Each "
+        "file opens behind the password sent to that applicant. Rows struck through "
+        "were cancelled in a browser and are awaiting the build.</p></main>"
     )
 
     ROSTER_PAGE.write_text(
