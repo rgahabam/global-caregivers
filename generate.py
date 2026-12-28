@@ -1835,5 +1835,6 @@ def main() -> None:
     print(f"passwords: {KEYS}")
     print("done")
 
-    if name == "main":
-main()
+
+if __name__ == "__main__":
+    main()
