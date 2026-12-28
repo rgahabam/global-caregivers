@@ -20,19 +20,24 @@ sheet, and the flight is frozen. Documents above the current stage are deleted
 on rebuild, so a guessable filename can't leak a later stage.
 Set "archived": true to drop someone off the roster while keeping their page.
 
-The public roster is a fixed 46 numbered rows out of 50 slots, so the open place
-is always visible. A new applicant enters at the tail and the earliest falls off
-once the list is full. The roster and its PDF live on applicants.html; the home
-page only links to them.
+The roster is a fixed 46 numbered rows out of 50 slots, so the open place is
+always visible. A new applicant enters at the tail and the earliest falls off
+once the list is full. The roster page and its PDF are office-gated; nothing
+public links past the password box.
 
 Each applicant's own page sits behind a password generated at intake. It is
 printed to the console on every run, listed by --show, and dumped to
-passwords.txt at the repo root. The roster is public and shows nothing but
-number, name, age and city.
+passwords.txt at the repo root.
 
-Inside each page there is a second, office-held password. Behind it sit the
-LMIA file and the roster links. The applicant never gets that password, so the
-LMIA sheet and the roster never appear on their side.
+Two office passwords are generated on the first run and kept in admin.txt at
+the repo root, each on its own labelled line:
+
+  office  unlocks the LMIA file and the roster links on every profile.
+  roster  opens applicants.html and its PDF.
+
+They are separate secrets, so handing out roster access does not hand out the
+LMIA file. Delete admin.txt and the next run issues both anew. Keep it off the
+web root.
 
 The placement fee is the employer's. The worker pays processing (stage 1) and
 IRCC's own charges (stage 2), which are held and returned on arrival. Only the
@@ -65,6 +70,7 @@ OUT_DIR = Path("output")
 ASSET_DIR = Path("assets")
 DATA = Path("applicants.json")
 KEYS = Path("passwords.txt")
+ADMIN = Path("admin.txt")
 LOGO = ASSET_DIR / "logo.png"
 SIG = ASSET_DIR / "signature.png"
 SIG2 = ASSET_DIR / "signature2.png"
@@ -85,9 +91,11 @@ LICENSE_VALID_UNTIL = date(2032, 7, 24)
 ADDRESS = "Suite 205, Legaspi Tower, 1000 Roxas Blvd., Manila"
 TEL = "(02) 8123-4567"
 
-# Office-held. Unlocks the LMIA file and the roster links on each profile.
-# Change it here; the pages pick it up on rebuild.
-OFFICE_PASSWORD = "northernpines-control-2026"
+# Filled at start-up from admin.txt, generated there on the first run.
+# OFFICE opens the LMIA file and roster links on a profile.
+# ROSTER opens applicants.html and its PDF, and nothing else.
+OFFICE_PASSWORD = ""
+ROSTER_PASSWORD = ""
 
 # One rate, dated, printed on the offer. The peso figures are the contract;
 # the CAD lines are informational, so FX drift is not passed on later.
@@ -244,6 +252,51 @@ def token() -> str:
 def password() -> str:
     """Per-applicant page password. Sent by the office, never printed on a page."""
     return "".join(secrets.choice(PASSWORD_ALPHABET) for _ in range(10))
+
+
+def _admin_read() -> dict[str, str]:
+    """admin.txt as a keyed map. A bare first line is a legacy office password."""
+    vals: dict[str, str] = {}
+    if not ADMIN.exists():
+        return vals
+    for line in ADMIN.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if ":" in line:
+            key, value = line.split(":", 1)
+            if value.strip():
+                vals[key.strip().lower()] = value.strip()
+        elif "office" not in vals:
+            vals["office"] = line
+    return vals
+
+
+def _admin_write(vals: dict[str, str]) -> None:
+    ADMIN.write_text(
+        f"office password: {vals['office']}\n"
+        f"roster password: {vals['roster']}\n"
+        "\n"
+        "# office - unlocks the LMIA file and the roster links on a profile.\n"
+        "# roster - opens applicants.html and its PDF, and nothing else.\n"
+        "# Separate on purpose: roster access does not carry the LMIA file.\n"
+        "# Delete this file to issue both anew on the next run.\n"
+        "# Keep it off the web root.\n",
+        encoding="utf-8",
+    )
+
+
+def load_secrets() -> None:
+    """Fill both office passwords, generating and storing any that are missing."""
+    global OFFICE_PASSWORD, ROSTER_PASSWORD
+    vals = _admin_read()
+    missing = [k for k in ("office", "roster") if not vals.get(k)]
+    for key in missing:
+        vals[key] = password()
+    if missing:
+        _admin_write(vals)
+    OFFICE_PASSWORD = vals["office"]
+    ROSTER_PASSWORD = vals["roster"]
 
 
 def folder(v: dict) -> str:
@@ -1187,6 +1240,19 @@ color:#dbe6ff;padding:.6rem .8rem;border-radius:8px;margin-top:.9rem;
 overflow-wrap:anywhere}
 """
 
+# The roster page reuses the gate look without pulling in the profile styles.
+GATE_CSS = """
+#gate{max-width:24rem;margin:2.4rem auto;border:1px solid #e2e7f0;border-radius:14px;
+padding:1.6rem 1.7rem;background:#fff;
+box-shadow:0 18px 40px -28px rgba(15,27,48,.45)}
+#gate h2{font-size:1.35rem;margin:0}
+#f{display:flex;gap:.55rem;flex-wrap:wrap;margin-top:1rem}
+#f input{flex:1;min-width:10rem;padding:.68rem .8rem;border:1px solid #cdd6e6;
+border-radius:9px;font:inherit;font-size:.95rem}
+#f input:focus{outline:2px solid #1b4f9c;outline-offset:1px}
+.err{font-size:.86rem;color:#b3142f;min-height:1.2rem;margin:.6rem 0 0}
+"""
+
 
 def write_applicant_page(v: dict) -> None:
     d = OUT_DIR / folder(v)
@@ -1217,7 +1283,6 @@ def write_applicant_page(v: dict) -> None:
 <header class="site"><div class="wrap">
 <a class="brand" href="../index.html">{AGENCY.upper()}
 <small>{LICENSE} · Manila</small></a>
-<nav><a href="../applicants.html">All applicants</a></nav>
 </div></header>
 <div class="shell">
 <div id="gate" class="panel">
@@ -1239,7 +1304,6 @@ autocomplete="off" autofocus>
 <ul class="verify">
 <li>Passport verified</li>
 <li>Birth certificate verified</li>
-<li>Password verified</li>
 </ul>
 </div>
 <span class="badge {badge}">{label}</span>
@@ -1259,15 +1323,16 @@ here as they are cleared. Balance and remaining steps are stated in each documen
 <span class="chip">Office only</span>
 <h2>LMIA File</h2>
 <p class="muted">The office holds this password. The LMIA file and the roster sit
-behind it.</p>
+behind it. The roster asks for its own password.</p>
 <form id="ogate"><input id="opw" type="password" placeholder="Insert password"
 autocomplete="off">
 <button class="btn p" type="submit">Unlock</button></form>
 <p class="err" id="oerr"></p>
 <div id="obody" hidden>
-<ul class="doclist">{office_links}<li><a href="../applicants.html">Public roster
+<ul class="doclist">{office_links}<li><a href="../applicants.html">Roster
 (page)</a><span class="n">HTML</span></li>
-<li><a href="../approved.pdf">Public roster (PDF)</a><span class="n">PDF</span></li></ul>
+<li><a href="../approved.pdf">Roster (PDF)</a><span class="n">PDF</span></li></ul>
+<p class="note">Roster access has its own password, separate from this one.</p>
 <button class="btn danger" id="cancel" type="button">Cancel applicant</button>
 <span class="cmd" id="cmd" hidden></span>
 </div>
@@ -1279,9 +1344,9 @@ autocomplete="off">
 <div class="modal" id="modal" hidden>
 <div class="mcard" role="dialog" aria-modal="true" aria-labelledby="mt">
 <h3 id="mt">Cancel this applicant?</h3>
-<p><strong>{escape(v["name"])}</strong> comes off the public roster and off the
-roster PDF on the next rebuild. The page, the password and every document are
-kept, so nothing is lost.</p>
+<p><strong>{escape(v["name"])}</strong> comes off the roster and off the roster PDF
+on the next rebuild. The page, the password and every document are kept, so
+nothing is lost.</p>
 <p class="muted">Undo with
 <code>python generate.py --restore "{escape(v["name"])}"</code></p>
 <div class="mact">
@@ -1337,6 +1402,7 @@ document.getElementById("confirm").addEventListener("click",async function(){{
 
 def write_applicants(apps: list[dict]) -> None:
     rows = roster(apps)
+    okey = b64encode(ROSTER_PASSWORD.encode()).decode()
     body = []
     for i in range(1, ROSTER_MAX + 1):
         v = rows[i - 1] if i <= len(rows) else None
@@ -1351,16 +1417,26 @@ def write_applicants(apps: list[dict]) -> None:
                         f'<td></td><td class="num"></td><td class="city"></td></tr>')
 
     page = f"""<!doctype html><meta charset="utf-8">
+<meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Applicants - {AGENCY}</title><style>{BASE_CSS}</style>
+<title>Roster - {AGENCY}</title><style>{BASE_CSS}{GATE_CSS}</style>
 <header class="site"><div class="wrap">
 <a class="brand" href="index.html">{AGENCY.upper()}<small>{LICENSE} · Manila</small></a>
 <nav><a href="index.html">Home</a><a href="index.html#offer">The offer</a>
 <a href="index.html#process">Process</a><a href="index.html#fees">Fees</a></nav>
 </div></header>
 <div class="wrap">
+<div id="gate">
+<p class="kicker">Roster access</p>
+<h2>Roster</h2>
+<form id="f"><input id="pw" type="password" placeholder="Insert roster password"
+autocomplete="off" autofocus>
+<button class="btn p" type="submit">Open</button></form>
+<p class="err" id="err"></p>
+</div>
+<div id="body" hidden>
 <section>
-<p class="kicker">Public roster · {ROSTER_MAX} of {SLOTS_TOTAL} slots</p>
+<p class="kicker">Roster · {ROSTER_MAX} of {SLOTS_TOTAL} slots</p>
 <h2>Applicants</h2>
 <div class="dl">
 <a class="btn p" href="approved.pdf">Download the roster (PDF, 1-{ROSTER_MAX})</a>
@@ -1371,12 +1447,29 @@ def write_applicants(apps: list[dict]) -> None:
 <th class="city">City</th></tr></thead>
 <tbody>{"".join(body)}</tbody>
 </table>
+<p class="note">Individual pages need the password issued to that applicant. The
+PDF link above opens directly once you are in.</p>
 </section>
+</div>
 </div>
 <footer class="site"><div class="wrap">
 <strong>{AGENCY}</strong> · {LICENSE} · {ADDRESS} · {TEL}<br>
 Hiring employer: {EMPLOYER}, Edmonton, Alberta.
-</div></footer>"""
+</div></footer>
+<script>
+const O="{okey}", S="roster";
+const g=document.getElementById("gate"), b=document.getElementById("body"),
+      e=document.getElementById("err");
+function show(){{g.hidden=true;b.hidden=false;}}
+document.getElementById("f").addEventListener("submit",function(ev){{
+  ev.preventDefault();
+  let ok=false;
+  try{{ok=btoa(document.getElementById("pw").value.trim())===O;}}catch(_){{}}
+  if(ok){{sessionStorage.setItem(S,"1");show();}}
+  else{{e.textContent="Wrong roster password.";}}
+}});
+if(sessionStorage.getItem(S))show();
+</script>"""
     (OUT_DIR / "applicants.html").write_text(page, encoding="utf-8")
 
 
@@ -1390,7 +1483,7 @@ def write_home(apps: list[dict]) -> None:
 <style>{BASE_CSS}</style>
 <header class="site"><div class="wrap">
 <a class="brand" href="index.html">{AGENCY.upper()}<small>{LICENSE} · Manila</small></a>
-<nav><a href="#offer">The offer</a><a href="applicants.html">Applicants</a>
+<nav><a href="#offer">The offer</a><a href="applicants.html">Roster</a>
 <a href="#process">Process</a><a href="#fees">Fees</a></nav>
 </div></header>
 <div class="wrap">
@@ -1402,7 +1495,7 @@ Edmonton, Alberta. One employer, one route, a fixed fee schedule, and a document
 trail you can download at every stage. The placement fee is the employer's -
 you never pay it.</p>
 <div class="cta"><a class="btn p" href="#offer">See the open offer</a>
-<a class="btn s" href="applicants.html">Applicants</a></div>
+<a class="btn s" href="applicants.html">Roster</a></div>
 </div>
 </div>
 <div class="wrap">
@@ -1426,9 +1519,11 @@ pays the placement fee.</p>
 </div>
 </section>
 <section id="applicants">
-<p class="kicker">Public roster</p>
+<p class="kicker">Roster · password</p>
 <h2>Applicants</h2>
-<div class="cta"><a class="btn p" href="applicants.html">View applicants</a></div>
+<p>The roster sits behind its own password, separate from the office password
+that opens a file. Nothing indexes it.</p>
+<div class="cta"><a class="btn p" href="applicants.html">Open the roster</a></div>
 </section>
 <section id="process">
 <p class="kicker">How it runs</p>
@@ -1643,6 +1738,7 @@ def main() -> None:
 
     ensure_assets()
     OUT_DIR.mkdir(exist_ok=True)
+    load_secrets()
     apps, dirty = load_apps()
 
     if args.show:
@@ -1651,7 +1747,8 @@ def main() -> None:
         write_keys(apps)
         for v in apps:
             print(f"{v['name']:<28} {folder(v):<30} {v['password']}")
-        print(f"\noffice password: {OFFICE_PASSWORD}")
+        print(f"\noffice password: {OFFICE_PASSWORD}  ({ADMIN})")
+        print(f"roster password: {ROSTER_PASSWORD}  ({ADMIN})")
         return
 
     if date.today() > LICENSE_VALID_UNTIL:
@@ -1728,7 +1825,8 @@ def main() -> None:
     write_applicants(apps)
     create_roster(apps)
     print(f"roster: {len(roster(apps))} of {ROSTER_MAX} listed")
-    print(f"office password: {OFFICE_PASSWORD}")
+    print(f"office password: {OFFICE_PASSWORD}  ({ADMIN})")
+    print(f"roster password: {ROSTER_PASSWORD}  ({ADMIN})")
     print(f"passwords: {KEYS}")
     print("done")
 
