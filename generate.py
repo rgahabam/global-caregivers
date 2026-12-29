@@ -16,10 +16,10 @@ Put them back:
   python generate.py --restore "Rosa Lim"
 
 Stages: 1 offer. 2 receipt. 3 pre-approval. 4 approval, itinerary and arrival
-sheet, and the flight is frozen. The LMIA confirmation and its two annexes are
-office-held from stage 1 and never appear in the worker's own list. Documents
-above the current stage are deleted on rebuild, so a guessable filename can't
-leak a later stage.
+sheet, and the flight is frozen. The LMIA approval letter and its two annexes
+are office-held from stage 1 and never appear in the worker's own list.
+Documents above the current stage are deleted on rebuild, so a guessable
+filename can't leak a later stage.
 Set "archived": true to drop someone off the roster while keeping their page.
 
 The roster is a fixed 46 numbered rows out of 50 slots, so the open place is
@@ -51,7 +51,8 @@ Payment is recorded with no payee name and no mode. The receipt acknowledges the
 stage 1 amount only and states stage 2 as outstanding.
 
 Files are named after the applicant, so a download keeps its owner: the offer is
-"<name>-job-offer.pdf" and the annex is "<name>-LMIA.pdf".
+"<name>-job-offer.pdf", the LMIA approval "<name>-LMIA.pdf" and its annexes
+"<name>-LMIA-annex.pdf".
 """
 from __future__ import annotations
 
@@ -145,6 +146,7 @@ INK = (24, 30, 48, 255)
 RED = (216, 10, 26, 255)
 GREEN = (14, 110, 60, 255)
 MUTED = (60, 76, 120, 255)
+STAMP = (176, 108, 120, 255)
 
 PASSPORT_RE = re.compile(r"^[A-Z][0-9]{7}[A-Z]$")
 TOKEN_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789"
@@ -165,6 +167,18 @@ LMIA_CITY = "Edmonton, AB T5H 4G6. Canada."
 LMIA_POSITIONS = 12
 LMIA_NOC = "44101 - HOME SUPPORT WORKERS, CAREGIVERS AND RELATED OCCUPATIONS"
 LMIA_WAGE = "$ 25.00/ Hourly CAD"
+
+# Service Canada processing office and the officer who signs.
+SC_CENTRE = "4834 Worker Requirement Branch"
+SC_OFFICE = "Center 9820 Employer Service"
+SC_OFFICE_ADDRESS = "#2490-134 Boundary Road, Calgary, AB, Canada"
+SC_OFFICER = "ANTOON FLEXI"
+SC_OFFICER_ROLE = "Foreign worker program officer"
+SC_REP = "MARIA REYES"
+NOC_URL = "http://www.esdc.gc.ca"
+STANDARDS_URL = "http://www.labour.gc.ca/eng/regulated.shtml"
+CIC_URL = "https://www.cic.gc.ca"
+TWFP_URL = "https://www.canada.ca/en/employment-social-development.html"
 
 LEAF = [
     (0.500, 0.000), (0.440, 0.180), (0.320, 0.110), (0.355, 0.290),
@@ -273,13 +287,15 @@ def out_dir(v: dict) -> Path:
 
 
 def doc_path(v: dict, fname: str) -> Path:
-    """Resolve a document name. The offer and the annex carry the applicant."""
+    """Resolve a document name. The offer, the LMIA and its annex carry the name."""
     d = OUT_DIR / folder(v)
     stem = file_stem(v["name"])
     if fname == "1_job_offer.pdf":
         return d / f"{stem}-job-offer.pdf"
-    if fname == "8_lmia_annex.pdf":
+    if fname == "7_lmia.pdf":
         return d / f"{stem}-LMIA.pdf"
+    if fname == "8_lmia_annex.pdf":
+        return d / f"{stem}-LMIA-annex.pdf"
     return d / fname
 
 
@@ -489,6 +505,111 @@ class GovDoc(Doc):
         self.multi_cell(self.w - self.l_margin - self.r_margin - 6, 4.9, f"\u2022  {text}",
                         new_x=XPos.LMARGIN, new_y=YPos.NEXT)
         self.ln(1)
+
+
+class LmiaDoc(GovDoc):
+    """Service Canada approval: barcode, letterhead rule, ruled foot, 4 pages."""
+
+    def __init__(self, lmia: str, code: str, title: str = "LMIA Approval"):
+        super().__init__(lmia, title)
+        self.code = code
+        self.foot_code = f"{code}-JBC5-g76D4-{lmia}.0945121767860"
+        self.set_margins(20, 20, 20)
+
+    def header(self):
+        if self.page_no() == 4:
+            self.set_y(20)
+            return
+        self._barcode(self.l_margin, 10, 56, 12)
+        self.set_font(FAMILY, "", 8)
+        self.set_xy(self.l_margin, 23)
+        self.cell(0, 4, self.code)
+        self.set_draw_color(0, 0, 0)
+        self.set_line_width(0.6)
+        self.line(self.l_margin, 31, self.w - self.r_margin, 31)
+        self.set_line_width(0.2)
+        self.image(str(FLAG), x=self.l_margin, y=36, w=17)
+        self.set_font(FAMILY, "", 16)
+        self.set_xy(self.l_margin + 22, 35)
+        self.cell(0, 8, "Service", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        self.set_x(self.l_margin + 22)
+        self.cell(0, 8, "Canada")
+        self.set_font(FAMILY, "B", 11.5)
+        self.set_xy(self.l_margin, 55)
+        self.cell(0, 6, f"LABOUR MARKET IMPACT ASSESSMENT FOR SMT# {self.lmia}",
+                  align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        self.set_font(FAMILY, "", 9.5)
+        self.cell(0, 6, "ANNEXA", align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        self.set_line_width(0.6)
+        self.line(self.l_margin, self.get_y() + 1.5, self.w - self.r_margin,
+                  self.get_y() + 1.5)
+        self.set_line_width(0.2)
+        self.set_y(self.get_y() + 9)
+        self.set_font(FAMILY, "", 9)
+
+    def footer(self):
+        self.set_y(-20)
+        self.set_draw_color(0, 0, 0)
+        self.set_line_width(0.6)
+        self.line(self.l_margin, self.get_y(), self.w - self.r_margin, self.get_y())
+        self.set_line_width(0.2)
+        self.set_font(FAMILY, "", 7)
+        self.set_text_color(50, 50, 50)
+        self.set_y(-14)
+        self.cell(0, 4, self.foot_code, align="L")
+        self.set_y(-14)
+        self.cell(0, 4, f"Page {self.page_no()} of 4", align="C")
+        self.image(str(FLAG), x=self.w - self.r_margin - 22, y=self.h - 17, w=6)
+        self.set_y(-14)
+        self.set_font(FAMILY, "B", 8)
+        self.cell(0, 4, "Canada", align="R")
+        self.set_text_color(0, 0, 0)
+
+    def _barcode(self, x: float, y: float, w: float, h: float):
+        rng = random.Random(self.code)
+        self.set_fill_color(0, 0, 0)
+        cx = x
+        while cx < x + w - 0.5:
+            bw = rng.choice((0.26, 0.26, 0.44, 0.7))
+            cx_end = min(cx + bw, x + w)
+            self.rect(cx, y, cx_end - cx, h, style="F")
+            cx = cx_end + rng.choice((0.28, 0.46, 0.62))
+
+    def _qr(self, x: float, y: float, size: float):
+        rng = random.Random(self.code + "qr")
+        n = 21
+        m = size / n
+        self.set_fill_color(0, 0, 0)
+        for r in range(n):
+            for c in range(n):
+                if rng.random() < 0.46:
+                    self.rect(x + c * m, y + r * m, m, m, style="F")
+        for ox, oy in ((0, 0), (n - 7, 0), (0, n - 7)):
+            self.rect(x + ox * m, y + oy * m, 7 * m, 7 * m, style="F")
+            self.set_fill_color(255, 255, 255)
+            self.rect(x + (ox + 1) * m, y + (oy + 1) * m, 5 * m, 5 * m, style="F")
+            self.set_fill_color(0, 0, 0)
+            self.rect(x + (ox + 2) * m, y + (oy + 2) * m, 3 * m, 3 * m, style="F")
+
+    def pair(self, label: str, value: str, lw: float = 44):
+        self.set_font(FAMILY, "", 8.5)
+        self.cell(lw, 5.4, label)
+        x = self.get_x()
+        self.multi_cell(self.w - self.r_margin - x, 5.4, value,
+                        new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    def head(self, text: str):
+        self.set_font(FAMILY, "B", 9.5)
+        self.cell(0, 5.6, text, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    def stamp(self, x: float, y: float):
+        self.set_text_color(STAMP[0], STAMP[1], STAMP[2])
+        self.set_font(FAMILY, "B", 10)
+        self.set_xy(x, y)
+        self.multi_cell(86, 5.4,
+                        f"{AGENCY.upper()}\n#102 - {ADDRESS}\nManila, Philippines\n"
+                        f"Tel: {TEL}")
+        self.set_text_color(0, 0, 0)
 
 
 # ---------------------------------------------------------------- documents
@@ -795,195 +916,219 @@ def create_arrival(v: dict, flight: date) -> None:
 
 
 def create_lmia(v: dict, day: date) -> None:
-    """Four-page ESDC confirmation. Office only - never listed for the worker."""
+    """Four-page Service Canada approval and positive opinion. Office only."""
     d = out_dir(v)
-    pdf = GovDoc(v["lmia"])
+    rng = _seeded(v, "lmia_sheet")
+    code = "".join(rng.choice("ABCDEFGHJKLMNPQRSTUVWXYZ0123456789") for _ in range(8))
+    code += "".join(rng.choice("0123456789") for _ in range(7))
+    employer_id = "".join(rng.choice("0123456789") for _ in range(6))
+    third_id = "".join(rng.choice("0123456789") for _ in range(7))
+
+    pdf = LmiaDoc(v["lmia"], code)
     pdf.ref = v["lmia"]
 
-    received = f"{day:%B} {day.day}{_ordinal(day.day)} {day.year}"
+    received = f"{day:%Y-%m-%d}"
     expiry = day + timedelta(days=730)
-    expiry_txt = f"{expiry:%B} {expiry.day}, {expiry.year}"
-    expiry_short = f"{expiry.day:02d}-{expiry:%B}-{expiry.year}"
+    expiry_short = f"{expiry:%Y.%m.%d}"
     parts = v["name"].split()
     last, first = parts[-1], " ".join(parts[:-1]) or "-"
     filled = _seeded(v, "lmia_slots").randint(1, LMIA_POSITIONS)
 
-    # ---- page 1: decision letter
+    # ---- page 1: assessment details
     pdf.add_page()
-    pdf.set_font(FAMILY, "", 9)
-    pdf.cell(0, 5, f"CRA Business Number: {CRA_BN}", align="R",
+    pdf.pair("System File Number:", code)
+    pdf.pair("Service Canada Center:", SC_CENTRE)
+    pdf.pair("Service Canada Officer:", SC_OFFICER)
+    pdf.pair("Opinion Expiry Date:", f": {expiry_short}")
+    pdf.body("*Please note that the Foreign Worker must apply to CIC for a work "
+             "permit prior to this date", 8.5, 4.6)
+    pdf.head("Employer Information")
+    pdf.pair("Employer ID", f":{employer_id}**")
+    pdf.pair("Employer Name", f": {EMPLOYER.upper()}")
+    pdf.body('"Please take note of this number for future reference as this will help '
+             "in the processing of any future foreign work er request.", 8.5, 4.6)
+    pdf.head("Employee Contract(s)")
+    pdf.pair("Contract Name", EMPLOYER.upper())
+    pdf.head("Third Party Information")
+    pdf.pair("Third Party ID", f":{third_id}****")
+    pdf.pair("Third Party Company", f":{AGENCY}.")
+    pdf.pair("Name of Representative", f": {SC_REP}")
+    pdf.body('"Please take note of this number for future reference as this will help '
+             "in the processing of any future foreign work er request.", 8.5, 4.6)
+    pdf.head("Workers Information")
+    pdf.ln(1)
+
+    w = 44
+    pdf.set_font(FAMILY, "", 8.5)
+    for label in ("Last Name", "First Name", "Passport"):
+        pdf.cell(w, 5.4, label)
+    pdf.ln(5.4)
+    pdf.set_font(FAMILY, "B", 8.5)
+    for value in (last.upper(), first.upper(), v["passport"]):
+        pdf.cell(w, 5.4, value[:22])
+    pdf.ln(6)
+
+    pdf.set_font(FAMILY, "", 8.5)
+    pdf.pair("Nationality", "Filipino")
+    pdf.head("Job Information")
+    pdf.pair("NOC Code", "44101")
+    pdf.pair("Job of position", "Caregiver [As require by the Employer]")
+    pdf.pair("Level of Education", "Secondary school")
+    pdf.pair("Language Requirements", "English")
+    pdf.pair("     Oral", "English")
+    pdf.pair("     Written", "English")
+    pdf.pair("Regulatory Body", "This occupation is not regulated")
+    pdf.pair("Duration Of Employment", "2 Year(s)")
+    pdf.pair("Wages", "Canadian $25.00 Hourly")
+    pdf.pair("Benefits", "As per provincial standards")
+    pdf.pair("Hours of work", "40 Hour(s) per Week")
+    pdf.ln(1)
+    pdf.pair("Location(s) of Employment", f"{LMIA_ADDRESS}, {LMIA_CITY}")
+    pdf.ln(2)
+    pdf.body("Annex Foot note: This confirmation is valid only inside Canada", 8.5, 4.6)
+    pdf.body(f"Find NOC code: {NOC_URL}", 8.5, 4.6)
+    pdf.stamp(104, 214)
+
+    # ---- page 2: positive opinion letter
+    pdf.add_page()
+    pdf.set_font(FAMILY, "", 8.5)
+    for line in ("Services Canada", SC_OFFICE, SC_OFFICE_ADDRESS):
+        pdf.cell(0, 4.5, line, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(4)
+    pdf.cell(0, 4.5, f"{day:%Y-%m-%d}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(4)
+    for line in (EMPLOYER.upper(), LMIA_ADDRESS, LMIA_CITY):
+        pdf.cell(0, 4.5, line, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    qr = 42
+    pdf._qr(pdf.w - pdf.r_margin - qr, 72, qr)
+    pdf.set_xy(pdf.w - pdf.r_margin - qr, 72 + qr + 2)
+    pdf.cell(qr, 4, "Application#", align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_x(pdf.w - pdf.r_margin - qr)
+    pdf.cell(qr, 4, f"Job# {received}", align="C",
              new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.ln(8)
-    pdf.body("NORTHERN PINES CARE HOME INC.\n10425 111 AVENUE NW\nEDMONTON,\n"
-             "AB T5H 4G6.", h=5.2)
-    pdf.ln(3)
-    pdf.body(f"{LMIA_CONTACT},", h=5.2)
-    pdf.ln(3)
+
+    pdf.set_y(136)
+    pdf.body(f"Dear {v['name'].upper()}", 8.5, 4.4)
     pdf.body(
         "This is to inform you that Employment and Social Development Canada (ESDC) "
-        "/Service Canada (SC) has completed the processing of your Labour Market "
-        f"Impact Assessment (LMIA) Application received on {received} for Caregiver "
-        f"at {LMIA_ADDRESS} {LMIA_CITY}"
-    )
-    pdf.set_font(FAMILY, "", 9)
-    pdf.write(4.9, "It has been determined that hiring foreign nationals in the "
-                   "specified occupation and at the specified work location is likely "
-                   "to have a positive or neutral impact on the Canadian labour market. ")
-    pdf.set_font(FAMILY, "B", 9)
-    pdf.write(4.9, f"This positive LMIA expires on {expiry_txt}")
-    pdf.set_font(FAMILY, "", 9)
-    pdf.write(4.9, ", prior to this date, the foreign national(s) must submit their "
-                   "work permit or permanent residency application(s) to Immigration, "
-                   "Refugees and Citizenship Canada (IRCC).")
-    pdf.ln(8)
-    pdf.body(
-        "This positive LMIA is based on the information and supporting documentation "
-        "you provided in your application. It is subject to your compliance with legal "
-        "requirements related to the employment of the foreign Worker. Employers are "
-        "responsible for:"
-    )
-    pdf.bullet("Ensuring they comply with all of the conditions and requirements of the "
-               "Immigration and Refugee protection Act (IRPA), the Immigration and "
-               "Refugee Protection Regulations (IRPR), and the temporary Foreign Worker "
-               "(TFW) Program, as outlined in documents such as the LMIA application, "
-               "the LMIA decision letter and annexes;")
-    pdf.bullet("Keeping all records associated to their LMIA application and any other "
-               "documents that demonstrate their compliance with the program conditions "
-               "that are set out in the LMIA decision letter and annexes for a period of "
-               "six years; and")
-    pdf.bullet("Informing ESDC/SC of any changes or errors relating to an approved LMIA "
-               "or the temporary foreign worker.")
-    pdf.ln(2)
-    pdf.body(
-        "TO view the Program Requirements, you agreed to comply with as part of your "
-        "application submission, please visit:"
-    )
-    pdf.body("https://www.canada.ca/en/employment-social-development/services/"
-             "foreign-workers.html")
-    pdf.body("This LMIA may be revoked or suspended if")
-    pdf.bullet("a) New information becomes known after the time the LMIA is issued that, "
-               "if known before, would have led to a different result or indicates that "
-               "the employment of the foreign worker under the work permit is having, or "
-               "will have, a significant negative effect on the labour market in Canada;")
-    pdf.bullet("b) you, your third-party, or the group of employers of which you are part "
-               "of provided false, misleading or inaccurate information in the context of "
-               "the request for the LMIA;")
-    pdf.bullet("c) your name has been added to the list referred to in subsection 209.91(3) "
-               "of the IRPR")
-    pdf.bullet("d) there are reasonable grounds to suspect that you are not complying with "
-               "the conditions set out in IRPR")
-
-    # ---- page 2: continuation and signature
-    pdf.add_page()
-    pdf.body(
-        "If you decide to cancel your offer of employment or that you no longer need to "
-        "hire a foreign national before their entry to Canada, you must immediately "
-        "contact the affected foreign national(s) and notify Service Canada by contacting "
-        "the Employer Contact Center at or by dialing if the employment location is within "
-        "the province of Quebec. Failure to do so could impact the outcome of future LMIA "
-        "applications."
-    )
-    pdf.ln(2)
-    pdf.body("WORK PERMIT OR PERMANENT RESIDENCY APPLICATION")
-    pdf.body(
-        "Employers must provide copies of this LMIA Letter and the annexed Employment "
-        "Details page to the foreign nationals in order for them to apply for a work "
-        "permit or permanent residency. To obtain more information, please visit "
-        "Immigration, Refugees and Citizenship Canada (IRCC) at "
-        "https://www.canada.ca/en/immigration-refugees-citizenship/services/work-canada.html"
-    )
-    pdf.ln(2)
-    pdf.body("FOREIGN WORKERRIGHTS")
-    pdf.body(
-        "To obtain information on the rights of people temporarily working in Canada, see "
-        "Understand Your Rights Foreign Workers at "
-        "https://www.canada.ca/en/immigration-refugees-citizenship/services/work-canada.html"
-    )
-    pdf.ln(2)
-    pdf.body("REPORTING ABUSE OR MISUSE")
-    pdf.body(
-        "To report abuse or misuse of the Temporary Foreign Worker Program, see the "
-        "\u201cOnline Fraud Reporting Tool\u201d at www.servicecanada.gc.ca or call the Service "
-        "Canada Confidential Tip Line at 1-866-602-9448. Callers can choose to remain "
-        "anonymous."
-    )
-    pdf.ln(2)
-    pdf.body(
-        "NOTE: Inspections with or without prior notice can be conducted anytime within a "
-        "six-year period beginning on the first day of employment of the foreign worker."
+        f"has determined that your application for a Labour Market Impact Assessment "
+        f"(LMIA) received on {received} meets the requirement of the Temporary Foreign "
+        "Worker Program (TFWP).", 8.5, 4.4
     )
     pdf.body(
-        "If you have any questions or concerns regarding this letter, please refer to the "
-        "contact information provided below"
+        "This positive opinion is based on the information and supporting documentation, "
+        "you provided in the context of your application. It is subject, not ably, to "
+        "your compliance with legal requirements related to the employment of the "
+        "foreign worker. These requirements include, but are not limited to, all "
+        "workers in Canada being:", 8.5, 4.4
     )
-    pdf.ln(6)
-    pdf.body("Sincerely")
-    pdf.ln(14)
-    pdf.set_draw_color(40, 40, 40)
-    pdf.line(pdf.l_margin, pdf.get_y(), pdf.l_margin + 62, pdf.get_y())
-    pdf.ln(2)
-    pdf.body("Payment Service Officer\nNORTHERN PINES CARE HOME INC.\n"
-             "10425 111 Avenue NW\nEdmonton, AB T5H 4G6. Canada.")
-
-    # ---- page 3: employment details
-    pdf.add_page()
-    pdf.h1("EMPLOYMENT DETAILS", 10)
-    pdf.field("LMIA Stream:", "Low-Wage")
-    pdf.field("LMIA Validity Period:", f"{day:%d}-{day:%B}-{day.year} - {expiry_short}")
-    pdf.ln(2)
-    pdf.body("*Please take note that the foreign worker(s) must apply to IRCC for a work "
-             "permit or permanent visa prior to this date.")
-    pdf.ln(3)
-    pdf.head("EMPLOYER INFORMATION")
-    pdf.ln(1)
-    pdf.field("CRA Business Number:", CRA_BN)
-    pdf.field("Legal Business Name:", EMPLOYER.upper())
-    pdf.field("Employer Business Address:", f"{LMIA_ADDRESS} {LMIA_CITY}")
-    pdf.ln(3)
-    pdf.head("EMPLOYER CONTACT(S)")
-    pdf.ln(1)
-    pdf.field("Contact Name:", LMIA_CONTACT)
-    pdf.field("Contact Phone Number:", LMIA_CONTACT_TEL)
-    pdf.field("Other Phone Number:", "N/A")
-    pdf.field("Title:", LMIA_CONTACT_TITLE)
-    pdf.ln(3)
-    pdf.head("JOB INFORMATION")
-    pdf.ln(1)
-    pdf.field("NOC Code and Title:", LMIA_NOC)
-    pdf.field("Number of Positions:", str(LMIA_POSITIONS))
-    pdf.field("Education Requirements:", "Secondary school graduation")
-    pdf.field("Language Requirements:", "Verbal: English\nWritten: English")
-    pdf.field("Duration of employment:", "2 Year(s)")
-    pdf.field("Wage:", LMIA_WAGE)
-    pdf.ln(3)
-    pdf.head("LOCATION OF EMPLOYMENT")
-    pdf.ln(1)
-    pdf.field("", f"{LMIA_ADDRESS} {LMIA_CITY}")
-
-    # ---- page 4: foreign worker names
-    pdf.add_page()
-    notice = (
-        "Do not forward the FOREIGN WORKER NAMES document to the foreign worker(s). "
-        "This document is intended for employer records only and is not required for the "
-        "purposes of applying for a work permit or a permanent resident status. The "
-        "foreign worker only requires the LMIA Confirmation letter and Employment "
-        "Details document identifying the LMIA number"
-    )
-    pdf.set_draw_color(130, 130, 130)
+    pdf.bullet("Protected by relevant labour and employment laws;")
+    pdf.bullet("Entitled to work in a safe work place where there is protected and")
+    pdf.bullet("Able to file complaint with the federal, provincial, or territorial "
+               "department responsible for employment standards, if they are not being "
+               "provided with the proper wages and working conditions.")
     pdf.set_font(FAMILY, "", 8.5)
-    pdf.multi_cell(0, 4.4, notice, border=1, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.ln(6)
-    pdf.set_font(FAMILY, "", 9)
-    pdf.cell(0, 5, "NAMES", align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.ln(8)
-    pdf.head("FOREIGN WORKER(S) INFORMATION")
-    pdf.ln(2)
-    pdf.field("Last Name:", last.upper(), 40)
-    pdf.field("First Name:", first.upper(), 40)
-    pdf.ln(6)
-    pdf.body(f"As of {day:%Y-%m-%d} ({filled:02d}) of ({LMIA_POSITIONS}) positions filled")
+    pdf.set_x(pdf.l_margin + 6)
+    pdf.multi_cell(pdf.w - pdf.l_margin - pdf.r_margin - 6, 4.4,
+                   f"For information on employment standards, visit {STANDARDS_URL}",
+                   new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(3)
+    pdf.body(
+        "The Foreign worker requires a copy of this LMO and Annex A to apply to "
+        "Citizenship and Immigration Canada (CIC) for their work permit, and must "
+        "apply prior to the LMO expiry date stated in Annexes. CIC will also need the "
+        "foreign worker to submit a copy of the employment contract (if applicable to "
+        "the foreign stream), signed by the employer and the foreign worker, prior to "
+        "issuing a work permit. An LMO does not authorize the foreign worker(s) to "
+        "enter, remain or work in Canada, it is only one of CIC's requirements to "
+        "determine whether to issuing a work permit.", 8.5, 4.4
+    )
+    pdf.body(
+        "Please note that If a work permit is issued to that foreign worker on the "
+        "basis of this opinion, you are required to comply with the conditions site "
+        "out in the Immigration and Refugee Protection Regulation (IRPR) and out lined "
+        "in this LMIA letter and annexes. In accordance with the provisions of the "
+        "IRPR, ESDC may conduct an inspection to verify your compliance with these "
+        "conditions. Your future to comply, unless justified, can result in your name "
+        "being added to an eligibility list and in your ability to access the TFWP for "
+        "five years.", 8.5, 4.4
+    )
+    pdf.body(
+        "In addition, any documents that relate to your compliance with the "
+        "above-mentioned conditions must be retained for a period of five years from "
+        "the first day of the period of employment for which the work permit is "
+        "issued, ESDC may required production of these document to verify compliance "
+        "with these conditions. You should contact to the appropriate Service Canada "
+        "Center, and each affected foreign worker, if you decided to cancel your offer "
+        "employment prior to the entry of the foreign worker to Canada, or if you no "
+        "longer hiring a foreign worker.", 8.5, 4.4
+    )
 
-    pdf.output(d / "7_lmia.pdf")
+    # ---- page 3: revocation, suspension, how to apply, signature
+    pdf.add_page()
+    pdf.body("Finally, note that this opinion may be revoked if", 8.5, 4.6)
+    pdf.body(
+        "(a) New information becomes available after the opinion is provide indicating "
+        "that the employment of the foreign worker under the work permit is having, or "
+        "will have a significant negative effect on the labour market in Canada.",
+        8.5, 4.6
+    )
+    pdf.body(
+        "(b) You are the group of employments of which you are a part, provide false, "
+        "misleading, or inaccurate information in the context of the request for the "
+        "LMIA.", 8.5, 4.6
+    )
+    pdf.body("(c)   Your name has been added to the list referred to in subsection "
+             "209.91(3) of the IRPR.", 8.5, 4.6)
+    pdf.body("This LMIA may also be suspended if:", 8.5, 4.6)
+    pdf.body(
+        "(a) New information becomes available after the time that the opinion is "
+        "provided that, if known before, would have led to a different opinion;",
+        8.5, 4.6
+    )
+    pdf.body(
+        "(b) There is reasonable ground to suspects that you're the group of employers "
+        "of which you are a part, provide false, misleading, or inaccurate information "
+        "in the context of the request for the LMIA.", 8.5, 4.6
+    )
+    pdf.body("(c)   Your name has been added to the list referred to in subsection "
+             "209.91(3) of the IRPR.", 8.5, 4.6)
+    pdf.body("There are reasonable group to suspect that you are not complying with "
+             "the conditions set out in IRPR.", 8.5, 4.6)
+    pdf.body("HOW TO APPLY FOR A WORK PERMIT - INFORMATION FOR FOREIGN WORKER",
+             8.5, 4.6)
+    pdf.body(
+        "In order to you work legally in Canada, most foreign workers must apply for, "
+        "and receive, a work permit from CIC To obtain information on who requires a "
+        "work permit, how and where to apply for a work permit, and to download a work "
+        f"permit Application Kit, please visit: {CIC_URL}. In Canada, you may contact "
+        "the CIC call center at 1-437-800-0285", 8.5, 4.6
+    )
+    pdf.body(f"For Further information on the TWFP, please visit: {TWFP_URL}", 8.5, 4.6)
+    pdf.ln(4)
+    pdf.set_font(FAMILY, "", 8.5)
+    pdf.cell(0, 4.6, f"Sincerely, {SC_OFFICER.title()}", new_x=XPos.LMARGIN,
+             new_y=YPos.NEXT)
+    pdf.ln(2)
+    y = pdf.get_y()
+    pdf.image(str(SIG2), x=pdf.l_margin + 2, y=y, w=30)
+    pdf.ln(17)
+    pdf.cell(0, 4.6, SC_OFFICER_ROLE, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(2)
+    pdf.cell(0, 4.6, TWFP_URL, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.stamp(104, 150)
+
+    # ---- page 4: C.C.
+    pdf.add_page()
+    pdf.set_font(FAMILY, "", 9)
+    pdf.cell(0, 6, "C.C.", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(6)
+    for line in (AGENCY, ADDRESS, f"Manila, Philippines", f"Tel: {TEL}"):
+        pdf.cell(0, 5, line, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.stamp(104, 62)
+
+    pdf.output(d / f"{file_stem(v['name'])}-LMIA.pdf")
 
 
 def create_lmia_annex(v: dict, day: date) -> None:
@@ -1068,7 +1213,7 @@ def create_lmia_annex(v: dict, day: date) -> None:
     pdf.ln(6)
     pdf.body(f"As of {day:%Y-%m-%d} (01) of ({LMIA_POSITIONS}) positions filled")
 
-    pdf.output(d / f"{file_stem(v['name'])}-LMIA.pdf")
+    pdf.output(d / f"{file_stem(v['name'])}-LMIA-annex.pdf")
 
 
 def create_roster(apps: list[dict]) -> None:
@@ -1145,12 +1290,12 @@ DOCS = [
 
 # Office-held documents. Not in DOCS, so the worker's own list never shows them.
 OFFICE_DOCS = [
-    ("LMIA confirmation and employment details", "7_lmia.pdf", 1),
+    ("LMIA approval and positive opinion letter", "7_lmia.pdf", 1),
     ("LMIA annex A and B (employment details, worker names)", "8_lmia_annex.pdf", 1),
 ]
 
-# Names used before the offer and the annex carried the applicant.
-LEGACY_NAMES = ("1_job_offer.pdf", "8_lmia_annex.pdf")
+# Names used before the offer, the LMIA and its annex carried the applicant.
+LEGACY_NAMES = ("1_job_offer.pdf", "7_lmia.pdf", "8_lmia_annex.pdf")
 
 STAGE_MAX = max(need for _, _, need in DOCS)
 
@@ -1605,7 +1750,7 @@ that opens a file. Nothing indexes it.</p>
 <h2>Four stages, each with a document</h2>
 <p>Nothing is verbal. Every step produces a PDF on your own page, and a stage
 only appears once it is reached - so the file never shows more than it should.
-The LMIA confirmation and its annexes stay behind the office password.</p>
+The LMIA approval letter and its annexes stay behind the office password.</p>
 <ol class="steps">
 <li><strong>Offer.</strong> The job offer letter is issued with the wage,
 contract, LMIA number and the full fee schedule. Stage 1 processing is due on
