@@ -49,6 +49,9 @@ adding a passport to one applicant cannot shift another's LMIA.
 
 Payment is recorded with no payee name and no mode. The receipt acknowledges the
 stage 1 amount only and states stage 2 as outstanding.
+
+Files are named after the applicant, so a download keeps its owner: the offer is
+"<name>-job-offer.pdf" and the annex is "<name>-LMIA.pdf".
 """
 from __future__ import annotations
 
@@ -245,6 +248,11 @@ def slug(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "_", name).strip("_") or "applicant"
 
 
+def file_stem(name: str) -> str:
+    """Hyphenated name for a download filename, e.g. Anna-Lim."""
+    return re.sub(r"[^A-Za-z0-9]+", "-", name).strip("-") or "applicant"
+
+
 def token() -> str:
     return "".join(secrets.choice(TOKEN_ALPHABET) for _ in range(5))
 
@@ -262,6 +270,17 @@ def out_dir(v: dict) -> Path:
     d = OUT_DIR / folder(v)
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def doc_path(v: dict, fname: str) -> Path:
+    """Resolve a document name. The offer and the annex carry the applicant."""
+    d = OUT_DIR / folder(v)
+    stem = file_stem(v["name"])
+    if fname == "1_job_offer.pdf":
+        return d / f"{stem}-job-offer.pdf"
+    if fname == "8_lmia_annex.pdf":
+        return d / f"{stem}-LMIA.pdf"
+    return d / fname
 
 
 def _seeded(v: dict, *parts: str) -> random.Random:
@@ -396,9 +415,12 @@ class Doc(FPDF):
 class GovDoc(Doc):
     """ESDC sheet: Canada mark, LMIA number, ruled foot. Office only."""
 
+    page_labels: dict[int, str] = {}
+
     def __init__(self, lmia: str, title: str = "LMIA Confirmation"):
         super().__init__(title, letterhead=False)
         self.lmia = lmia
+        self.page_labels = {}
         self.set_auto_page_break(True, 26)
         self.set_margins(22, 20, 22)
 
@@ -433,10 +455,11 @@ class GovDoc(Doc):
         self.set_line_width(0.2)
         self.set_font(FAMILY, "", 7.5)
         self.set_text_color(50, 50, 50)
+        label = self.page_labels.get(self.page_no(), f"Page {self.page_no()}")
         self.set_y(-11)
         self.cell(0, 4, datetime.now().strftime("%m-%d-%Y %I:%M %p"), align="L")
         self.set_y(-11)
-        self.cell(0, 4, f"Page {self.page_no()}", align="C")
+        self.cell(0, 4, label, align="C")
         self.set_y(-11)
         self.set_font(FAMILY, "B", 9)
         self.cell(0, 4, "Canada", align="R")
@@ -451,6 +474,14 @@ class GovDoc(Doc):
         self.set_font(FAMILY, "", 9)
         self.cell(lw, 5.4, label)
         self.multi_cell(0, 5.4, value, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    def pair(self, label: str, value: str, lw: float = 66):
+        """Two-column row. The label column is sized so nothing can collide."""
+        self.set_font(FAMILY, "", 8.5)
+        self.cell(lw, 6.2, label)
+        x = self.get_x()
+        self.multi_cell(self.w - self.r_margin - x, 6.2, value,
+                        new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
     def bullet(self, text: str):
         self.set_font(FAMILY, "", 9)
@@ -533,7 +564,7 @@ def create_job_offer(v: dict, day: date, start_text: str) -> None:
     )
 
     pdf.sign_block("Maria Reyes", "HR Coordinator")
-    pdf.output(d / "1_job_offer.pdf")
+    pdf.output(d / f"{file_stem(v['name'])}-job-offer.pdf")
 
 
 def create_receipt(v: dict, day: date) -> None:
@@ -960,6 +991,7 @@ def create_lmia_annex(v: dict, day: date) -> None:
     d = out_dir(v)
     pdf = GovDoc(v["lmia"], "LMIA Annex A and B")
     pdf.ref = v["lmia"]
+    pdf.page_labels = {1: "Page 4 of 12", 2: "Page 5 of 12"}
     expiry = day + timedelta(days=730)
     parts = v["name"].split()
     last, first = parts[-1], " ".join(parts[:-1]) or "-"
@@ -968,44 +1000,44 @@ def create_lmia_annex(v: dict, day: date) -> None:
     pdf.add_page()
     pdf.h1("ANNEX A", 10)
     pdf.h1("EMPLOYMENT DETAILS", 10)
-    pdf.field("LMIA Stream:", "Caregiver")
-    pdf.field("LMIA Expiry Date:", f"{expiry:%Y-%m-%d}")
+    pdf.pair("LMIA Stream:", "Caregiver")
+    pdf.pair("LMIA Expiry Date:", f"{expiry:%Y-%m-%d}")
     pdf.ln(2)
-    pdf.body("*Please note that the temporary foreign worker must apply to IRCC for a "
-             "work permit and/or permanent residence prior to this date.")
-    pdf.ln(3)
+    pdf.body("*The foreign worker must apply to IRCC for a work permit prior to "
+             "this date.")
+    pdf.ln(2)
     pdf.head("EMPLOYER INFORMATION")
     pdf.ln(1)
-    pdf.field("Legal Business Name:", EMPLOYER.upper())
-    pdf.field("Employer Business Address:", f"{LMIA_ADDRESS} {LMIA_CITY}")
-    pdf.ln(3)
+    pdf.pair("Legal Business Name:", EMPLOYER.upper())
+    pdf.pair("Employer Business Address:", f"{LMIA_ADDRESS} {LMIA_CITY}")
+    pdf.ln(2)
     pdf.head("EMPLOYER CONTACT(S)")
     pdf.ln(1)
-    pdf.field("Contact Name:", LMIA_CONTACT)
-    pdf.field("Phone Number:", LMIA_CONTACT_TEL)
-    pdf.field("Other Phone Number:", "N/A")
-    pdf.ln(3)
+    pdf.pair("Contact Name:", LMIA_CONTACT)
+    pdf.pair("Phone Number:", LMIA_CONTACT_TEL)
+    pdf.pair("Other Phone Number:", "N/A")
+    pdf.ln(2)
     pdf.head("THIRD PARTY INFORMATION")
     pdf.ln(1)
-    pdf.field("Third Party ID:", "N/A")
-    pdf.field("Third Party Legal Business Name:", "N/A")
-    pdf.ln(3)
+    pdf.pair("Third Party ID:", "N/A")
+    pdf.pair("Third Party Legal Business Name:", "N/A")
+    pdf.ln(2)
     pdf.head("JOB INFORMATION")
     pdf.ln(1)
-    pdf.field("NOC Code and Title:", LMIA_NOC)
-    pdf.field("Job Title:", "2021 NOC 44101 Caregiver")
-    pdf.field("Number of Positions:", str(LMIA_POSITIONS))
-    pdf.field("Education Requirements:", "Secondary school")
-    pdf.field("Verbal Language Requirements:", "English or French")
-    pdf.field("Written Language Requirements:", "English or French")
-    pdf.field("Duration of Employment:", "2 Year(s)")
-    pdf.field("Wage:", LMIA_WAGE)
-    pdf.ln(3)
+    pdf.pair("NOC Code and Title:", LMIA_NOC)
+    pdf.pair("Job Title:", "2021 NOC 44101 Caregiver")
+    pdf.pair("Number of Positions:", str(LMIA_POSITIONS))
+    pdf.pair("Education Requirements:", "Secondary school")
+    pdf.pair("Verbal Language Requirements:", "English")
+    pdf.pair("Written Language Requirements:", "English")
+    pdf.pair("Duration of Employment:", "2 Year(s)")
+    pdf.pair("Wage:", LMIA_WAGE)
+    pdf.ln(2)
     pdf.head("LOCATION OF EMPLOYMENT")
     pdf.ln(1)
-    pdf.field("Business Name of Employment Location:", EMPLOYER.upper())
-    pdf.field("Address of Employment Location:", f"{LMIA_ADDRESS} {LMIA_CITY}")
-    pdf.field("Primary Work Location:", "Yes")
+    pdf.pair("Business Name of Employment Location:", EMPLOYER.upper())
+    pdf.pair("Address of Employment Location:", f"{LMIA_ADDRESS} {LMIA_CITY}")
+    pdf.pair("Primary Work Location:", "Yes")
 
     # ---- annex B: worker names
     pdf.add_page()
@@ -1019,24 +1051,24 @@ def create_lmia_annex(v: dict, day: date) -> None:
     )
     pdf.set_draw_color(130, 130, 130)
     pdf.set_font(FAMILY, "", 8.5)
-    pdf.multi_cell(0, 4.4, notice, border=1, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.ln(6)
+    pdf.multi_cell(0, 4.6, notice, border=1, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(8)
     pdf.set_font(FAMILY, "B", 9)
-    pdf.cell(0, 5, "TEMPORARY FOREIGN WORKER INFORMATION", align="C",
+    pdf.cell(0, 6, "TEMPORARY FOREIGN WORKER INFORMATION", align="C",
              new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.ln(4)
+    pdf.ln(5)
     pdf.set_font(FAMILY, "B", 8)
-    pdf.cell(60, 6, "FIRST NAME", border=1, align="C")
-    pdf.cell(60, 6, "LAST NAME", border=1, align="C",
+    pdf.cell(62, 7, "FIRST NAME", border=1, align="C")
+    pdf.cell(62, 7, "LAST NAME", border=1, align="C",
              new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_font(FAMILY, "", 9)
-    pdf.cell(60, 6.5, first.upper(), border=1, align="C")
-    pdf.cell(60, 6.5, last.upper(), border=1, align="C",
+    pdf.cell(62, 8, first.upper(), border=1, align="C")
+    pdf.cell(62, 8, last.upper(), border=1, align="C",
              new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.ln(4)
+    pdf.ln(6)
     pdf.body(f"As of {day:%Y-%m-%d} (01) of ({LMIA_POSITIONS}) positions filled")
 
-    pdf.output(d / "8_lmia_annex.pdf")
+    pdf.output(d / f"{file_stem(v['name'])}-LMIA.pdf")
 
 
 def create_roster(apps: list[dict]) -> None:
@@ -1117,13 +1149,15 @@ OFFICE_DOCS = [
     ("LMIA annex A and B (employment details, worker names)", "8_lmia_annex.pdf", 1),
 ]
 
+# Names used before the offer and the annex carried the applicant.
+LEGACY_NAMES = ("1_job_offer.pdf", "8_lmia_annex.pdf")
+
 STAGE_MAX = max(need for _, _, need in DOCS)
 
 
 def released(v: dict) -> list[tuple[str, Path]]:
     stage = int(v.get("stage", 1))
-    d = OUT_DIR / folder(v)
-    return [(label, d / fname) for label, fname, need in DOCS if need <= stage]
+    return [(label, doc_path(v, fname)) for label, fname, need in DOCS if need <= stage]
 
 
 def sweep(v: dict) -> None:
@@ -1133,9 +1167,11 @@ def sweep(v: dict) -> None:
     if not d.exists():
         return
     for _, fname, need in DOCS + OFFICE_DOCS:
-        p = d / fname
+        p = doc_path(v, fname)
         if need > stage and p.exists():
             p.unlink()
+    for legacy in LEGACY_NAMES:
+        (d / legacy).unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------- pages
@@ -1306,12 +1342,12 @@ def write_applicant_page(v: dict) -> None:
         f'<li><a href="{p.name}">{escape(title)}</a>'
         f'<span class="n">stage {need} of {STAGE_MAX}</span></li>'
         for title, p, need in
-        [(t, d / f, n) for t, f, n in DOCS if n <= stage]
+        [(t, doc_path(v, f), n) for t, f, n in DOCS if n <= stage]
         if p.exists()
     )
     office_links = "".join(
         f'<li><a href="{p.name}">{escape(title)}</a><span class="n">office</span></li>'
-        for title, p, _ in [(t, d / f, n) for t, f, n in OFFICE_DOCS]
+        for title, p, _ in [(t, doc_path(v, f), n) for t, f, n in OFFICE_DOCS]
         if p.exists()
     )
     (d / "index.html").write_text(
