@@ -16,8 +16,10 @@ Put them back:
   python generate.py --restore "Rosa Lim"
 
 Stages: 1 offer. 2 receipt. 3 pre-approval. 4 approval, itinerary and arrival
-sheet, and the flight is frozen. Documents above the current stage are deleted
-on rebuild, so a guessable filename can't leak a later stage.
+sheet, and the flight is frozen. The LMIA confirmation and its two annexes are
+office-held from stage 1 and never appear in the worker's own list. Documents
+above the current stage are deleted on rebuild, so a guessable filename can't
+leak a later stage.
 Set "archived": true to drop someone off the roster while keeping their page.
 
 The roster is a fixed 46 numbered rows out of 50 slots, so the open place is
@@ -31,7 +33,7 @@ passwords.txt at the repo root.
 
 Two office passwords are fixed in this file, next to the agency constants:
 
-  OFFICE_PASSWORD  unlocks the LMIA file and the roster links on a profile
+  OFFICE_PASSWORD  unlocks the LMIA file, its annexes and the roster links
   ROSTER_PASSWORD  opens applicants.html and its PDF, and nothing else
 
 They are separate so roster access does not carry the LMIA file. Nothing is
@@ -45,8 +47,8 @@ handling charge inside stage 2 is retained.
 Identifiers are seeded per field from the name, never from draw order, so
 adding a passport to one applicant cannot shift another's LMIA.
 
-Payment is recorded as GCash with no payee name; the receipt names the mode
-only.
+Payment is recorded with no payee name and no mode. The receipt acknowledges the
+stage 1 amount only and states stage 2 as outstanding.
 """
 from __future__ import annotations
 
@@ -90,7 +92,7 @@ ADDRESS = "Suite 205, Legaspi Tower, 1000 Roxas Blvd., Manila"
 TEL = "(02) 8123-4567"
 
 # Fixed office passwords. Change them here and rebuild.
-# OFFICE opens the LMIA file and roster links on a profile.
+# OFFICE opens the LMIA file, its annexes and roster links on a profile.
 # ROSTER opens applicants.html and its PDF, and nothing else.
 OFFICE_PASSWORD = "GCI-office-2026"
 ROSTER_PASSWORD = "GCI-roster-2026"
@@ -559,7 +561,6 @@ def create_receipt(v: dict, day: date) -> None:
     pdf.kv("PARTICULARS", "Processing (stage 1 of 2) - DMW filing, IRCC filing, "
                           "notarisation, courier")
     pdf.kv("AMOUNT", f"PHP {STAGE1_LOCAL:,.2f}")
-    pdf.kv("MODE", "GCash")
     pdf.ln(3)
 
     pdf.para(
@@ -954,6 +955,90 @@ def create_lmia(v: dict, day: date) -> None:
     pdf.output(d / "7_lmia.pdf")
 
 
+def create_lmia_annex(v: dict, day: date) -> None:
+    """ESDC annexes A and B, English, on the employer's own filed particulars."""
+    d = out_dir(v)
+    pdf = GovDoc(v["lmia"], "LMIA Annex A and B")
+    pdf.ref = v["lmia"]
+    expiry = day + timedelta(days=730)
+    parts = v["name"].split()
+    last, first = parts[-1], " ".join(parts[:-1]) or "-"
+
+    # ---- annex A: employment details
+    pdf.add_page()
+    pdf.h1("ANNEX A", 10)
+    pdf.h1("EMPLOYMENT DETAILS", 10)
+    pdf.field("LMIA Stream:", "Caregiver")
+    pdf.field("LMIA Expiry Date:", f"{expiry:%Y-%m-%d}")
+    pdf.ln(2)
+    pdf.body("*Please note that the temporary foreign worker must apply to IRCC for a "
+             "work permit and/or permanent residence prior to this date.")
+    pdf.ln(3)
+    pdf.head("EMPLOYER INFORMATION")
+    pdf.ln(1)
+    pdf.field("Legal Business Name:", EMPLOYER.upper())
+    pdf.field("Employer Business Address:", f"{LMIA_ADDRESS} {LMIA_CITY}")
+    pdf.ln(3)
+    pdf.head("EMPLOYER CONTACT(S)")
+    pdf.ln(1)
+    pdf.field("Contact Name:", LMIA_CONTACT)
+    pdf.field("Phone Number:", LMIA_CONTACT_TEL)
+    pdf.field("Other Phone Number:", "N/A")
+    pdf.ln(3)
+    pdf.head("THIRD PARTY INFORMATION")
+    pdf.ln(1)
+    pdf.field("Third Party ID:", "N/A")
+    pdf.field("Third Party Legal Business Name:", "N/A")
+    pdf.ln(3)
+    pdf.head("JOB INFORMATION")
+    pdf.ln(1)
+    pdf.field("NOC Code and Title:", LMIA_NOC)
+    pdf.field("Job Title:", "2021 NOC 44101 Caregiver")
+    pdf.field("Number of Positions:", str(LMIA_POSITIONS))
+    pdf.field("Education Requirements:", "Secondary school")
+    pdf.field("Verbal Language Requirements:", "English or French")
+    pdf.field("Written Language Requirements:", "English or French")
+    pdf.field("Duration of Employment:", "2 Year(s)")
+    pdf.field("Wage:", LMIA_WAGE)
+    pdf.ln(3)
+    pdf.head("LOCATION OF EMPLOYMENT")
+    pdf.ln(1)
+    pdf.field("Business Name of Employment Location:", EMPLOYER.upper())
+    pdf.field("Address of Employment Location:", f"{LMIA_ADDRESS} {LMIA_CITY}")
+    pdf.field("Primary Work Location:", "Yes")
+
+    # ---- annex B: worker names
+    pdf.add_page()
+    pdf.h1("ANNEX B", 10)
+    pdf.h1("FOREIGN WORKER NAMES", 10)
+    notice = (
+        "Important. Do not forward this annex to the foreign worker(s). Annex B is "
+        "intended for employer records only and is not required for the purposes of "
+        "applying for a work permit. The foreign worker only requires the LMIA "
+        f"confirmation letter and Annex A, which states the LMIA number: {v['lmia']}."
+    )
+    pdf.set_draw_color(130, 130, 130)
+    pdf.set_font(FAMILY, "", 8.5)
+    pdf.multi_cell(0, 4.4, notice, border=1, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(6)
+    pdf.set_font(FAMILY, "B", 9)
+    pdf.cell(0, 5, "TEMPORARY FOREIGN WORKER INFORMATION", align="C",
+             new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(4)
+    pdf.set_font(FAMILY, "B", 8)
+    pdf.cell(60, 6, "FIRST NAME", border=1, align="C")
+    pdf.cell(60, 6, "LAST NAME", border=1, align="C",
+             new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_font(FAMILY, "", 9)
+    pdf.cell(60, 6.5, first.upper(), border=1, align="C")
+    pdf.cell(60, 6.5, last.upper(), border=1, align="C",
+             new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(4)
+    pdf.body(f"As of {day:%Y-%m-%d} (01) of ({LMIA_POSITIONS}) positions filled")
+
+    pdf.output(d / "8_lmia_annex.pdf")
+
+
 def create_roster(apps: list[dict]) -> None:
     """Public numbered roster. Always ROSTER_MAX lines so open slots stay visible."""
     rows = roster(apps)
@@ -1029,6 +1114,7 @@ DOCS = [
 # Office-held documents. Not in DOCS, so the worker's own list never shows them.
 OFFICE_DOCS = [
     ("LMIA confirmation and employment details", "7_lmia.pdf", 1),
+    ("LMIA annex A and B (employment details, worker names)", "8_lmia_annex.pdf", 1),
 ]
 
 STAGE_MAX = max(need for _, _, need in DOCS)
@@ -1275,8 +1361,8 @@ here as they are cleared. Balance and remaining steps are stated in each documen
 <div class="panel office">
 <span class="chip">Office only</span>
 <h2>LMIA File</h2>
-<p class="muted">The office holds this password. The LMIA file and the roster sit
-behind it. The roster asks for its own password.</p>
+<p class="muted">The office holds this password. The LMIA file, its annexes and the
+roster sit behind it. The roster asks for its own password.</p>
 <form id="ogate"><input id="opw" type="password" placeholder="Insert password"
 autocomplete="off">
 <button class="btn p" type="submit">Unlock</button></form>
@@ -1482,13 +1568,14 @@ that opens a file. Nothing indexes it.</p>
 <p class="kicker">How it runs</p>
 <h2>Four stages, each with a document</h2>
 <p>Nothing is verbal. Every step produces a PDF on your own page, and a stage
-only appears once it is reached - so the file never shows more than it should.</p>
+only appears once it is reached - so the file never shows more than it should.
+The LMIA confirmation and its annexes stay behind the office password.</p>
 <ol class="steps">
 <li><strong>Offer.</strong> The job offer letter is issued with the wage,
 contract, LMIA number and the full fee schedule. Stage 1 processing is due on
 acceptance.</li>
-<li><strong>Receipt.</strong> Stage 1 is receipted as paid by GCash. The
-outstanding stage 2 figure is stated plainly on the same page.</li>
+<li><strong>Receipt.</strong> Stage 1 is receipted in full. The outstanding
+stage 2 figure is stated plainly on the same page.</li>
 <li><strong>Pre-approval.</strong> Eligibility is confirmed and settlement funds
 are recorded as received and held.</li>
 <li><strong>Approval, itinerary and arrival sheet.</strong> The permit is
@@ -1657,6 +1744,7 @@ def build(v: dict) -> bool:
     if stage >= 1:
         create_job_offer(v, issued, start_text)
         create_lmia(v, issued)
+        create_lmia_annex(v, issued)
     if stage >= 2:
         create_receipt(v, issued)
     if stage >= 3:
