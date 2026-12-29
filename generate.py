@@ -47,8 +47,8 @@ handling charge inside stage 2 is retained.
 Identifiers are seeded per field from the name, never from draw order, so
 adding a passport to one applicant cannot shift another's LMIA.
 
-Payment is recorded with no payee name and no mode. The receipt acknowledges the
-stage 1 amount only and states stage 2 as outstanding.
+Payment is recorded with no payee name and no mode. The receipt acknowledges
+the stage 1 amount only and states stage 2 as outstanding.
 
 Files are named after the applicant, so a download keeps its owner: the offer is
 "<name>-job-offer.pdf", the LMIA approval "<name>-LMIA.pdf" and its annexes
@@ -79,6 +79,12 @@ LOGO = ASSET_DIR / "logo.png"
 SIG = ASSET_DIR / "signature.png"
 SIG2 = ASSET_DIR / "signature2.png"
 FLAG = ASSET_DIR / "flag.png"
+
+# Bump when the signature drawing changes so an existing checkout redraws its
+# signatures once. A signature dropped in by hand survives while the marker is
+# there - delete the marker file to force a redraw.
+SIG_STAMP = ASSET_DIR / ".signature-style"
+SIG_STYLE = "2"
 
 FONT_CANDIDATES = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -143,6 +149,7 @@ STATUS_STAGE = 4
 
 NAVY = (18, 44, 82, 255)
 INK = (24, 30, 48, 255)
+PEN = (20, 32, 96, 255)
 RED = (216, 10, 26, 255)
 GREEN = (14, 110, 60, 255)
 MUTED = (60, 76, 120, 255)
@@ -220,26 +227,89 @@ def make_flag(path: Path) -> None:
     img.save(path)
 
 
+def _spline(pts: list[tuple[float, float]], steps: int = 14) -> list[tuple[float, float]]:
+    """Catmull-Rom through the control points, so the stroke flows as a pen would."""
+    if len(pts) < 3:
+        return list(pts)
+    ext = [pts[0], *pts, pts[-1]]
+    out = [pts[0]]
+    for i in range(len(ext) - 3):
+        p0, p1, p2, p3 = ext[i], ext[i + 1], ext[i + 2], ext[i + 3]
+        for s in range(1, steps + 1):
+            t = s / steps
+            t2, t3 = t * t, t * t * t
+            out.append((
+                0.5 * (2 * p1[0] + (-p0[0] + p2[0]) * t
+                       + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2
+                       + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3),
+                0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t
+                       + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2
+                       + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3),
+            ))
+    return out
+
+
 def make_signature(path: Path, seed: int) -> None:
+    """A handwritten scrawl: entry stroke, capital loop, cursive body, flourish.
+
+    Drawn as one continuous tapered stroke, then scaled to fit the canvas so no
+    seed can run off the edge.
+    """
     rng = random.Random(seed)
-    w, h = 460, 150
+    w, h = 560, 200
+    base = 130.0
+    x = 0.0
+    ctrl: list[tuple[float, float]] = [(x, base)]
+
+    def body(adv: float, up: float, down: float, lean: float) -> None:
+        nonlocal x
+        ctrl.extend([
+            (x + adv * 0.22, base - up * 0.72),
+            (x + adv * 0.58 - lean, base - up),
+            (x + adv * 0.70 + lean, base - up * 0.50),
+            (x + adv * 0.62, base + down * 0.45),
+            (x + adv, base + rng.uniform(-2.5, 2.5)),
+        ])
+        x += adv
+
+    # Capital: a long rise, a loop over the top and a fall back to the line.
+    ctrl.extend([(x + 8, base - 34), (x + 26, base - 78), (x + 56, base - 92),
+                 (x + 74, base - 60), (x + 60, base - 22), (x + 78, base - 6)])
+    x = 78.0
+
+    for _ in range(rng.randint(6, 9)):
+        body(
+            rng.uniform(20, 33),
+            rng.uniform(48, 74) if rng.random() < 0.22 else rng.uniform(20, 40),
+            rng.uniform(26, 44) if rng.random() < 0.20 else rng.uniform(0, 8),
+            rng.uniform(3, 9),
+        )
+
+    # Trailing flourish, sweeping out and curling back under the name.
+    ctrl.extend([(x + 16, base + 14), (x + 58, base + 26), (x + 104, base + 14),
+                 (x + 132, base - 8), (x + 150, base - 2)])
+
+    pts = _spline(ctrl)
+    minx = min(p[0] for p in pts)
+    maxx = max(p[0] for p in pts)
+    miny = min(p[1] for p in pts)
+    maxy = max(p[1] for p in pts)
+    scale = min((w - 70) / (maxx - minx), (h - 60) / (maxy - miny))
+
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
+    ox = (w - (maxx - minx) * scale) / 2 - minx * scale
+    oy = (h - (maxy - miny) * scale) / 2 - miny * scale
+    mapped = [(p[0] * scale + ox, p[1] * scale + oy) for p in pts]
 
-    def stroke(width: int, amp: float, phase: float, jitter: float) -> None:
-        pts = []
-        for i in range(90):
-            t = i / 89
-            pts.append((
-                30 + (w - 60) * t,
-                (h / 2 - 8) + amp * math.sin(t * 8.2 + phase) + rng.uniform(-jitter, jitter),
-            ))
-        d.line(pts, fill=INK, width=width, joint="curve")
-
-    stroke(5, 20, 0.0, 0.9)
-    stroke(3, 26, 2.1, 1.6)
-    stroke(2, 14, 4.4, 2.2)
-    d.line([(46, h - 34), (w - 52, h - 42)], fill=INK, width=2, joint="curve")
+    # Pen pressure: light on the entry, heavy through the body, light on the
+    # exit, so the stroke reads as a hand rather than a ruled line.
+    press = min(1.15, max(0.75, scale * 1.4))
+    n = len(mapped)
+    for i, (px, py) in enumerate(mapped):
+        t = i / (n - 1)
+        r = (1.0 + 3.6 * math.sin(math.pi * t) ** 0.55) * press / 2
+        d.ellipse((px - r, py - r, px + r, py + r), fill=PEN)
     img.save(path)
 
 
@@ -249,10 +319,12 @@ def ensure_assets() -> None:
         make_logo(LOGO)
     if not FLAG.exists():
         make_flag(FLAG)
-    if not SIG.exists():
+    stale = (not SIG.exists() or not SIG2.exists() or not SIG_STAMP.exists()
+             or SIG_STAMP.read_text(encoding="utf-8").strip() != SIG_STYLE)
+    if stale:
         make_signature(SIG, 7)
-    if not SIG2.exists():
         make_signature(SIG2, 19)
+        SIG_STAMP.write_text(SIG_STYLE + "\n", encoding="utf-8")
 
 
 # ---------------------------------------------------------------- helpers
@@ -507,7 +579,13 @@ class GovDoc(Doc):
 
 
 class LmiaDoc(GovDoc):
-    """Service Canada approval: barcode, letterhead rule, ruled foot, 4 pages."""
+    """Service Canada approval: barcode, letterhead rule, ruled foot, 3 pages.
+
+    The letter ends on the signature. There is no C.C. leaf, so the annexes
+    follow on at page 4 of their own 12-page run.
+    """
+
+    PAGES = 3
 
     def __init__(self, lmia: str, code: str, title: str = "LMIA Approval"):
         super().__init__(lmia, title)
@@ -516,9 +594,6 @@ class LmiaDoc(GovDoc):
         self.set_margins(20, 20, 20)
 
     def header(self):
-        if self.page_no() == 4:
-            self.set_y(20)
-            return
         self._barcode(self.l_margin, 10, 56, 12)
         self.set_font(FAMILY, "", 8)
         self.set_xy(self.l_margin, 23)
@@ -557,7 +632,7 @@ class LmiaDoc(GovDoc):
         self.set_y(-14)
         self.cell(0, 4, self.foot_code, align="L")
         self.set_y(-14)
-        self.cell(0, 4, f"Page {self.page_no()} of 4", align="C")
+        self.cell(0, 4, f"Page {self.page_no()} of {self.PAGES}", align="C")
         self.image(str(FLAG), x=self.w - self.r_margin - 22, y=self.h - 17, w=6)
         self.set_y(-14)
         self.set_font(FAMILY, "B", 8)
@@ -906,7 +981,7 @@ def create_arrival(v: dict, flight: date) -> None:
 
 
 def create_lmia(v: dict, day: date) -> None:
-    """Four-page Service Canada approval and positive opinion. Office only."""
+    """Three-page Service Canada approval and positive opinion. Office only."""
     d = out_dir(v)
     rng = _seeded(v, "lmia_sheet")
     code = "".join(rng.choice("ABCDEFGHJKLMNPQRSTUVWXYZ0123456789") for _ in range(8))
@@ -1099,21 +1174,12 @@ def create_lmia(v: dict, day: date) -> None:
     pdf.set_font(FAMILY, "", 8.5)
     pdf.cell(0, 4.6, f"Sincerely, {SC_OFFICER.title()}", new_x=XPos.LMARGIN,
              new_y=YPos.NEXT)
-    pdf.ln(2)
-    y = pdf.get_y()
-    pdf.image(str(SIG2), x=pdf.l_margin + 2, y=y, w=30)
-    pdf.ln(17)
+    y = pdf.get_y() + 1
+    pdf.image(str(SIG2), x=pdf.l_margin + 1, y=y, w=40)
+    pdf.ln(15)
     pdf.cell(0, 4.6, SC_OFFICER_ROLE, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.ln(2)
     pdf.cell(0, 4.6, TWFP_URL, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-
-    # ---- page 4: C.C.
-    pdf.add_page()
-    pdf.set_font(FAMILY, "", 9)
-    pdf.cell(0, 6, "C.C.", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.ln(6)
-    for line in (AGENCY, ADDRESS, f"Manila, Philippines", f"Tel: {TEL}"):
-        pdf.cell(0, 5, line, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
     pdf.output(d / f"{file_stem(v['name'])}-LMIA.pdf")
 
