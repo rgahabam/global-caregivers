@@ -146,7 +146,6 @@ INK = (24, 30, 48, 255)
 RED = (216, 10, 26, 255)
 GREEN = (14, 110, 60, 255)
 MUTED = (60, 76, 120, 255)
-STAMP = (176, 108, 120, 255)
 
 PASSPORT_RE = re.compile(r"^[A-Z][0-9]{7}[A-Z]$")
 TOKEN_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789"
@@ -602,15 +601,6 @@ class LmiaDoc(GovDoc):
         self.set_font(FAMILY, "B", 9.5)
         self.cell(0, 5.6, text, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
-    def stamp(self, x: float, y: float):
-        self.set_text_color(STAMP[0], STAMP[1], STAMP[2])
-        self.set_font(FAMILY, "B", 10)
-        self.set_xy(x, y)
-        self.multi_cell(86, 5.4,
-                        f"{AGENCY.upper()}\n#102 - {ADDRESS}\nManila, Philippines\n"
-                        f"Tel: {TEL}")
-        self.set_text_color(0, 0, 0)
-
 
 # ---------------------------------------------------------------- documents
 
@@ -987,7 +977,6 @@ def create_lmia(v: dict, day: date) -> None:
     pdf.ln(2)
     pdf.body("Annex Foot note: This confirmation is valid only inside Canada", 8.5, 4.6)
     pdf.body(f"Find NOC code: {NOC_URL}", 8.5, 4.6)
-    pdf.stamp(104, 214)
 
     # ---- page 2: positive opinion letter
     pdf.add_page()
@@ -1117,7 +1106,6 @@ def create_lmia(v: dict, day: date) -> None:
     pdf.cell(0, 4.6, SC_OFFICER_ROLE, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.ln(2)
     pdf.cell(0, 4.6, TWFP_URL, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.stamp(104, 150)
 
     # ---- page 4: C.C.
     pdf.add_page()
@@ -1126,7 +1114,6 @@ def create_lmia(v: dict, day: date) -> None:
     pdf.ln(6)
     for line in (AGENCY, ADDRESS, f"Manila, Philippines", f"Tel: {TEL}"):
         pdf.cell(0, 5, line, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.stamp(104, 62)
 
     pdf.output(d / f"{file_stem(v['name'])}-LMIA.pdf")
 
