@@ -33,12 +33,19 @@ passwords.txt at the repo root.
 
 Two office passwords are fixed in this file, next to the agency constants:
 
-  OFFICE_PASSWORD  unlocks the LMIA file, its annexes and the roster links
+  OFFICE_PASSWORD  unlocks the LMIA file, its annexes and roster links
   ROSTER_PASSWORD  opens applicants.html and its PDF, and nothing else
 
 They are separate so roster access does not carry the LMIA file. Nothing is
 generated and no extra file is needed - edit the two constants to change them,
 then rebuild.
+
+The job offer is the employer's own letter on the employer's masthead: their
+mark, their business number and their contact line. No agency letterhead, no
+footer, no address block. It follows the section order of the employer's paper
+offer - position details, responsibilities, accommodation, important
+information, fees, acceptance - and closes on the signature over the employer's
+administrator, then the worker's own sign-and-date block.
 
 The placement fee is the employer's. The worker pays processing (stage 1) and
 IRCC's own charges (stage 2), which are held and returned on arrival. Only the
@@ -76,8 +83,10 @@ ASSET_DIR = Path("assets")
 DATA = Path("applicants.json")
 KEYS = Path("passwords.txt")
 LOGO = ASSET_DIR / "logo.png"
+EMPLOYER_LOGO = ASSET_DIR / "employer-logo.png"
 SIG = ASSET_DIR / "signature.png"
 SIG2 = ASSET_DIR / "signature2.png"
+SIG3 = ASSET_DIR / "signature3.png"
 FLAG = ASSET_DIR / "flag.png"
 
 # Bump when the signature drawing changes so an existing checkout redraws its
@@ -135,6 +144,7 @@ FEE_CAD = STAGE1_CAD + SETTLEMENT_CAD                         # 681
 
 FLIGHT_LEAD = 3
 START_LEAD = 5
+OFFER_DAYS = 15
 
 STAGE_MODEL = 2
 
@@ -150,6 +160,8 @@ STATUS_STAGE = 4
 NAVY = (18, 44, 82, 255)
 INK = (24, 30, 48, 255)
 PEN = (20, 32, 96, 255)
+PINE = (16, 74, 52, 255)
+BONE = (240, 247, 242, 255)
 RED = (216, 10, 26, 255)
 GREEN = (14, 110, 60, 255)
 MUTED = (60, 76, 120, 255)
@@ -174,6 +186,12 @@ LMIA_POSITIONS = 12
 LMIA_NOC = "44101 - HOME SUPPORT WORKERS, CAREGIVERS AND RELATED OCCUPATIONS"
 LMIA_WAGE = "$ 25.00/ Hourly CAD"
 
+# The employer's own masthead, as it appears on the offer letter.
+EMPLOYER_EMAIL = "info@northernpinescare.ca"
+EMPLOYER_TEL = "+1 (780) 421-7740"
+EMPLOYER_STREET = f"{LMIA_ADDRESS}, Edmonton, AB T5H 4G6"
+EMPLOYER_SIGNER = LMIA_CONTACT.title()
+
 # Service Canada processing office and the officer who signs.
 SC_CENTRE = "4834 Worker Requirement Branch"
 SC_OFFICE = "Center 9820 Employer Service"
@@ -195,6 +213,9 @@ LEAF = [
     (0.680, 0.110), (0.560, 0.180),
 ]
 
+# Boughs of the pine on the employer's mark: apex, half-width, foot, per tier.
+PINE_TIERS = ((0.150, 0.200, 0.470), (0.330, 0.290, 0.630), (0.510, 0.380, 0.790))
+
 
 # ---------------------------------------------------------------- assets
 
@@ -214,6 +235,21 @@ def make_logo(path: Path) -> None:
     ]
     d.line(shield + [shield[0]], fill=NAVY, width=9, joint="curve")
     _leaf(d, s / 2, s * 0.46, s * 0.44, NAVY)
+    img.save(path)
+
+
+def make_employer_logo(path: Path) -> None:
+    """The employer's mark: a pine in a ringed green disc."""
+    s = 320
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.ellipse((4, 4, s - 4, s - 4), fill=PINE)
+    d.ellipse((22, 22, s - 22, s - 22), outline=(198, 214, 204, 255), width=5)
+    cx = s / 2
+    for apex, half, foot in PINE_TIERS:
+        d.polygon([(cx, s * apex), (cx - s * half, s * foot),
+                   (cx + s * half, s * foot)], fill=BONE)
+    d.rectangle((cx - s * 0.042, s * 0.760, cx + s * 0.042, s * 0.880), fill=BONE)
     img.save(path)
 
 
@@ -317,13 +353,17 @@ def ensure_assets() -> None:
     ASSET_DIR.mkdir(exist_ok=True)
     if not LOGO.exists():
         make_logo(LOGO)
+    if not EMPLOYER_LOGO.exists():
+        make_employer_logo(EMPLOYER_LOGO)
     if not FLAG.exists():
         make_flag(FLAG)
-    stale = (not SIG.exists() or not SIG2.exists() or not SIG_STAMP.exists()
+    stale = (not SIG.exists() or not SIG2.exists() or not SIG3.exists()
+             or not SIG_STAMP.exists()
              or SIG_STAMP.read_text(encoding="utf-8").strip() != SIG_STYLE)
     if stale:
         make_signature(SIG, 7)
         make_signature(SIG2, 19)
+        make_signature(SIG3, 31)
         SIG_STAMP.write_text(SIG_STYLE + "\n", encoding="utf-8")
 
 
@@ -415,9 +455,11 @@ class Doc(FPDF):
     rev = 1
     letterhead = True
 
-    def __init__(self, title: str = "Official Document", letterhead: bool = True):
+    def __init__(self, title: str = "Official Document", letterhead: bool = True,
+                 plain: bool = False):
         super().__init__(format="A4")
         self.letterhead = letterhead
+        self.plain = plain
         self.set_margins(20, 20, 20)
         self.set_auto_page_break(True, 24)
         self.set_title(title)
@@ -430,6 +472,8 @@ class Doc(FPDF):
         self.set_font(FAMILY, "", 11)
 
     def header(self):
+        if self.plain:
+            return
         if not self.letterhead:
             self.set_font(FAMILY, "", 7.5)
             self.set_text_color(110, 110, 110)
@@ -453,7 +497,7 @@ class Doc(FPDF):
         self.set_font(FAMILY, "", 11)
 
     def footer(self):
-        if not self.letterhead:
+        if self.plain or not self.letterhead:
             return
         self.set_y(-16)
         self.set_font(FAMILY, "", 7.5)
@@ -680,76 +724,181 @@ class LmiaDoc(GovDoc):
 # ---------------------------------------------------------------- documents
 
 def create_job_offer(v: dict, day: date, start_text: str) -> None:
+    """The employer's own letter. No agency furniture anywhere on the sheet."""
     d = out_dir(v)
-    pdf = Doc("Job Offer Letter")
+    pdf = Doc("Job Offer Letter", letterhead=False, plain=True)
     pdf.ref = v["app_ref"]
     pdf.rev = int(v.get("revision", 1))
+    pdf.set_margins(24, 20, 24)
+    pdf.set_auto_page_break(True, 22)
     pdf.add_page()
-    pdf.h1("JOB OFFER LETTER")
 
-    pdf.kv("DATE", day.strftime("%d %B %Y"))
-    pdf.kv("TO", v["name"])
-    pdf.kv("PASSPORT NO.", v["passport"])
-    pdf.kv("ADDRESS", v["address"])
-    pdf.ln(4)
+    body_w = pdf.w - pdf.l_margin - pdf.r_margin
 
-    pdf.para(f"Dear {v['name']},")
-    pdf.ln(1)
-    pdf.para(
-        f"We are pleased to offer you the position of CAREGIVER with {EMPLOYER}, "
-        "Edmonton, Alberta, following your successful interview."
-    )
+    def text(t: str, size: float = 10.5, h: float = 5.6) -> None:
+        pdf.set_font(FAMILY, "", size)
+        pdf.multi_cell(body_w, h, t, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
-    pdf.ln(3)
-    pdf.head("EMPLOYMENT DETAILS")
-    pdf.kv("Position", "Caregiver (NOC 44101, TEER 4)")
-    pdf.kv("Employer", EMPLOYER)
-    pdf.kv("LMIA No.", v["lmia"])
-    pdf.kv("Location", "Edmonton, Alberta, Canada")
-    pdf.kv("Salary", "CAD $25.00 per hour, 40 hours per week")
-    pdf.kv("Contract", "24 months, renewable")
-    pdf.kv("Start date", start_text)
-    pdf.kv("Accommodation", "Provided by employer, shared, utilities included")
+    def head(t: str) -> None:
+        pdf.ln(3)
+        pdf.set_font(FAMILY, "B", 10.5)
+        pdf.cell(body_w, 6, t, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.ln(1)
 
-    pdf.ln(3)
-    pdf.head("CONDITIONS")
-    pdf.para(
-        "1. Approval of a Canadian work permit by IRCC.\n"
-        "2. Payment of the two stages in the fee schedule below - stage 1 on "
-        "acceptance, stage 2 at biometrics. The placement fee is the employer's.\n"
-        "3. Medical clearance from an IRCC panel physician.\n"
-        "4. Signed contract returned within 15 days of this letter."
-    )
+    def bullet(t: str) -> None:
+        pdf.set_x(pdf.l_margin + 6)
+        text(f"\u2022  {t}")
+        pdf.ln(1.4)
 
-    # Fee schedule. The placement fee is stated once, as the employer's, so
-    # nothing on this page can be read as a worker-paid placement fee.
-    pdf.ln(3)
-    pdf.head("FEES")
-    pdf.para(
-        "PLACEMENT FEE: paid by the employer. It is not part of the amounts below "
-        "and is not charged to you."
-    )
-    pdf.para(
-        f"Stage 1, processing: PHP {STAGE1_LOCAL:,} (approx. CAD ${STAGE1_CAD}). "
-        "DMW filing, IRCC filing, notarisation, courier. Due on acceptance."
-    )
-    pdf.para(
-        f"Stage 2, settlement funds: PHP {SETTLEMENT_LOCAL:,}. "
-        + "; ".join(f"{label} CAD ${amount}" for label, amount in GOVERNMENT_ITEMS)
-        + f"; agency handling CAD ${HANDLING_CAD}. Converted at {RATE:.2f} on "
-        f"{RATE_DATE}; the peso figures above are fixed and are not adjusted if the "
-        "rate moves. Due at the biometrics stage."
-    )
-    pdf.set_font(FAMILY, "B", 10.5)
-    pdf.cell(0, 6, f"TOTAL: PHP {FEE_LOCAL:,} (approx. CAD ${FEE_CAD})",
+    def numbered(n: int, t: str) -> None:
+        pdf.set_x(pdf.l_margin + 6)
+        text(f"{n}.  {t}")
+        pdf.ln(1.4)
+
+    # Masthead: the employer's mark beside their own number and contact line.
+    top = pdf.get_y()
+    mark_w = 14
+    col = mark_w + 5
+    pdf.image(str(EMPLOYER_LOGO), x=pdf.l_margin, y=top, w=mark_w)
+
+    pdf.set_xy(pdf.l_margin + col, top)
+    pdf.set_font(FAMILY, "B", 11)
+    pdf.cell(body_w - col, 5.5, f"{CRA_BN} - {EMPLOYER}",
              new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.para(
-        f"Of stage 2, the government portion (PHP {GOVERNMENT_LOCAL:,}) is held and "
-        "returned to you on arrival. The handling charge is retained. Both stages "
-        "are refunded in full if the work permit is refused."
+    pdf.ln(3.5)
+    pdf.set_font(FAMILY, "", 8)
+    pdf.set_text_color(96, 96, 96)
+    pdf.set_x(pdf.l_margin + col)
+    pdf.multi_cell(body_w - col, 4.2,
+                   f"{EMPLOYER_EMAIL}  |  {EMPLOYER_STREET}  |  {EMPLOYER_TEL}",
+                   new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_text_color(0, 0, 0)
+    # Clear the mark before the letter proper starts, whichever is taller.
+    pdf.set_y(max(pdf.get_y(), top + mark_w + 2))
+    pdf.ln(11)
+
+    text(day.strftime("%B %d, %Y"))
+    pdf.ln(8)
+
+    text(f"Dear {v['name']},")
+    pdf.ln(4)
+    text(
+        "We are pleased to extend this formal job offer for the position of Caregiver "
+        f"(NOC 44101, TEER 4) with {EMPLOYER}. Your skills and dedication to providing "
+        "compassionate care align with our mission to support residents in leading "
+        "fulfilled lives."
     )
 
-    pdf.sign_block("Maria Reyes", "HR Coordinator")
+    head("Position Details")
+    bullet("Position Title: Caregiver (NOC 44101, TEER 4)")
+    bullet("Hourly Rate: CAD $25.00/hour")
+    bullet("Working Hours: 8 hours per day, 40 hours per week")
+    bullet("Overtime Compensation: Any hours worked beyond the standard 40 hours per "
+           "week will be compensated as per applicable provincial labour laws.")
+    bullet("Contract Term: 24 months, renewable")
+    bullet("Work Location: Edmonton, Alberta, Canada")
+    bullet(f"Start Date: {start_text}")
+    bullet(f"LMIA Number: {v['lmia']}")
+
+    head("Responsibilities")
+    text("As a caregiver in our home, your primary responsibilities will include:")
+    pdf.ln(1.5)
+    numbered(1, "Assisting residents with daily living activities, such as bathing, "
+                "dressing, grooming, and meal preparation.")
+    numbered(2, "Providing emotional support and companionship to residents.")
+    numbered(3, "Assisting with mobility and safe transfer, including repositioning "
+                "and transfers to and from wheelchairs.")
+    numbered(4, "Ensuring a safe and clean living environment for residents by "
+                "performing light housekeeping tasks.")
+    numbered(5, "Collaborating with family members, care staff, and other stakeholders "
+                "to address resident needs.")
+    numbered(6, "Documenting care activities and reporting any significant changes in "
+                "resident health or behaviour.")
+
+    head("Accommodation")
+    text(
+        "Accommodation is provided by the employer at no charge to the worker: shared "
+        f"staff housing at {HOUSING}, utilities included, keys handed over on arrival. "
+        "Rent is not deducted from your wage."
+    )
+
+    head("Important Information")
+    text(
+        "This offer is contingent upon your compliance with Immigration, Refugees, and "
+        "Citizenship Canada (IRCC) requirements. This job offer does not constitute visa "
+        "approval or guarantee work permit issuance. You are responsible for meeting the "
+        "eligibility criteria and obtaining the necessary approvals from IRCC to work in "
+        "Canada."
+    )
+
+    head("Fees")
+    text(
+        "The placement fee is paid by the employer and is not charged to you. Two stages "
+        "are payable by the worker:"
+    )
+    pdf.ln(1.5)
+    bullet(
+        f"Stage 1, processing: PHP {STAGE1_LOCAL:,} (approx. CAD ${STAGE1_CAD}), due on "
+        "acceptance - DMW filing, IRCC filing, notarisation, courier."
+    )
+    bullet(
+        f"Stage 2, settlement funds: PHP {SETTLEMENT_LOCAL:,} (approx. CAD "
+        f"${SETTLEMENT_CAD}), due at the biometrics stage - "
+        + ", ".join(f"{label} CAD ${amount}" for label, amount in GOVERNMENT_ITEMS)
+        + f", agency handling CAD ${HANDLING_CAD}. Converted at {RATE:.2f} on {RATE_DATE}."
+    )
+    text(
+        f"Of stage 2, the government portion (PHP {GOVERNMENT_LOCAL:,}) is IRCC's own "
+        "charge and is held and returned to you on arrival. Only the handling charge is "
+        "retained. Both stages are refunded in full if the work permit is refused. The "
+        "peso figures above are fixed and are not adjusted if the rate moves."
+    )
+    pdf.ln(1.5)
+    pdf.set_font(FAMILY, "B", 10.5)
+    pdf.cell(body_w, 6, f"Total payable by the worker: PHP {FEE_LOCAL:,} "
+                        f"(approx. CAD ${FEE_CAD})",
+             new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    head("Acceptance of Offer")
+    text(
+        "To confirm your acceptance of this offer, please sign and return a copy of this "
+        f"letter by {(day + timedelta(days=OFFER_DAYS)).strftime('%B %d, %Y')}."
+    )
+    pdf.ln(3)
+    text(
+        "We look forward to having you join our team and contribute to the well-being of "
+        "our residents. If you have any questions or require further information, please "
+        f"do not hesitate to contact us at {EMPLOYER_EMAIL}."
+    )
+
+    # Keep the sign-off and the acceptance block whole.
+    if pdf.get_y() > pdf.page_break_trigger - 60:
+        pdf.add_page()
+    pdf.ln(6)
+    text("Sincerely,")
+    pdf.image(str(SIG3), x=pdf.l_margin, y=pdf.get_y() + 1, w=42)
+    pdf.ln(16)
+    pdf.set_font(FAMILY, "B", 10.5)
+    pdf.cell(body_w, 5.5, EMPLOYER_SIGNER, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_font(FAMILY, "", 10.5)
+    pdf.cell(body_w, 5.5, LMIA_CONTACT_TITLE.title(), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.cell(body_w, 5.5, EMPLOYER, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    if pdf.get_y() > pdf.page_break_trigger - 44:
+        pdf.add_page()
+    pdf.ln(10)
+    pdf.set_font(FAMILY, "B", 10.5)
+    pdf.cell(body_w, 6, "Acknowledgment and Acceptance", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(1)
+    text(
+        f"I, {v['name']} have read and understood the terms and conditions of this job "
+        "offer. I accept the offer as stated above."
+    )
+    pdf.ln(8)
+    text("Signature: " + "_" * 38)
+    pdf.ln(6)
+    text("Date: " + "_" * 42)
+
     pdf.output(d / f"{file_stem(v['name'])}-job-offer.pdf")
 
 
