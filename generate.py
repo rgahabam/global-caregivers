@@ -93,7 +93,7 @@ FLAG = ASSET_DIR / "flag.png"
 # signatures once. A signature dropped in by hand survives while the marker is
 # there - delete the marker file to force a redraw.
 SIG_STAMP = ASSET_DIR / ".signature-style"
-SIG_STYLE = "2"
+SIG_STYLE = "3"
 
 FONT_CANDIDATES = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -160,6 +160,7 @@ STATUS_STAGE = 4
 NAVY = (18, 44, 82, 255)
 INK = (24, 30, 48, 255)
 PEN = (20, 32, 96, 255)
+BLACK = (14, 14, 18, 255)
 PINE = (16, 74, 52, 255)
 BONE = (240, 247, 242, 255)
 RED = (216, 10, 26, 255)
@@ -215,6 +216,15 @@ LEAF = [
 
 # Boughs of the pine on the employer's mark: apex, half-width, foot, per tier.
 PINE_TIERS = ((0.150, 0.200, 0.470), (0.330, 0.290, 0.630), (0.510, 0.380, 0.790))
+
+# Hands. "plain" is the officer's and the coordinator's; "bold" is the
+# employer's, in black ink and a much wider, shorter hand.
+SIG_HANDS = {
+    "plain": {"ink": PEN, "cap": 1.0, "amp": 1.0, "letters": (6, 9),
+              "press": 1.0, "reach": 1.0},
+    "bold": {"ink": BLACK, "cap": 1.45, "amp": 1.25, "letters": (4, 6),
+             "press": 1.5, "reach": 1.65},
+}
 
 
 # ---------------------------------------------------------------- assets
@@ -285,16 +295,20 @@ def _spline(pts: list[tuple[float, float]], steps: int = 14) -> list[tuple[float
     return out
 
 
-def make_signature(path: Path, seed: int) -> None:
+def make_signature(path: Path, seed: int, hand: str = "plain") -> None:
     """A handwritten scrawl: entry stroke, capital loop, cursive body, flourish.
 
     Drawn as one continuous tapered stroke, then scaled to fit the canvas so no
-    seed can run off the edge.
+    seed can run off the edge. The hand sets ink, capital height, body width,
+    stroke weight and the length of the flourish.
     """
+    style = SIG_HANDS[hand]
     rng = random.Random(seed)
     w, h = 560, 200
     base = 130.0
     x = 0.0
+    cap = style["cap"]
+    amp = style["amp"]
     ctrl: list[tuple[float, float]] = [(x, base)]
 
     def body(adv: float, up: float, down: float, lean: float) -> None:
@@ -309,21 +323,24 @@ def make_signature(path: Path, seed: int) -> None:
         x += adv
 
     # Capital: a long rise, a loop over the top and a fall back to the line.
-    ctrl.extend([(x + 8, base - 34), (x + 26, base - 78), (x + 56, base - 92),
-                 (x + 74, base - 60), (x + 60, base - 22), (x + 78, base - 6)])
-    x = 78.0
+    ctrl.extend([(x + 8 * cap, base - 34 * cap), (x + 26 * cap, base - 78 * cap),
+                 (x + 56 * cap, base - 92 * cap), (x + 74 * cap, base - 60 * cap),
+                 (x + 60 * cap, base - 22 * cap), (x + 78 * cap, base - 6 * cap)])
+    x = 78 * cap
 
-    for _ in range(rng.randint(6, 9)):
+    for _ in range(rng.randint(*style["letters"])):
         body(
-            rng.uniform(20, 33),
-            rng.uniform(48, 74) if rng.random() < 0.22 else rng.uniform(20, 40),
-            rng.uniform(26, 44) if rng.random() < 0.20 else rng.uniform(0, 8),
+            rng.uniform(20, 33) * (1 + (amp - 1) * 0.5),
+            (rng.uniform(48, 74) if rng.random() < 0.22 else rng.uniform(20, 40)) * amp,
+            (rng.uniform(26, 44) if rng.random() < 0.20 else rng.uniform(0, 8)) * amp,
             rng.uniform(3, 9),
         )
 
     # Trailing flourish, sweeping out and curling back under the name.
-    ctrl.extend([(x + 16, base + 14), (x + 58, base + 26), (x + 104, base + 14),
-                 (x + 132, base - 8), (x + 150, base - 2)])
+    reach = style["reach"]
+    ctrl.extend([(x + 16 * reach, base + 14), (x + 58 * reach, base + 26),
+                 (x + 104 * reach, base + 14), (x + 132 * reach, base - 8),
+                 (x + 150 * reach, base - 2)])
 
     pts = _spline(ctrl)
     minx = min(p[0] for p in pts)
@@ -340,12 +357,12 @@ def make_signature(path: Path, seed: int) -> None:
 
     # Pen pressure: light on the entry, heavy through the body, light on the
     # exit, so the stroke reads as a hand rather than a ruled line.
-    press = min(1.15, max(0.75, scale * 1.4))
+    press = min(1.15, max(0.75, scale * 1.4)) * style["press"]
     n = len(mapped)
     for i, (px, py) in enumerate(mapped):
         t = i / (n - 1)
         r = (1.0 + 3.6 * math.sin(math.pi * t) ** 0.55) * press / 2
-        d.ellipse((px - r, py - r, px + r, py + r), fill=PEN)
+        d.ellipse((px - r, py - r, px + r, py + r), fill=style["ink"])
     img.save(path)
 
 
@@ -363,7 +380,7 @@ def ensure_assets() -> None:
     if stale:
         make_signature(SIG, 7)
         make_signature(SIG2, 19)
-        make_signature(SIG3, 31)
+        make_signature(SIG3, 47, "bold")
         SIG_STAMP.write_text(SIG_STYLE + "\n", encoding="utf-8")
 
 
@@ -876,8 +893,8 @@ def create_job_offer(v: dict, day: date, start_text: str) -> None:
         pdf.add_page()
     pdf.ln(6)
     text("Sincerely,")
-    pdf.image(str(SIG3), x=pdf.l_margin, y=pdf.get_y() + 1, w=42)
-    pdf.ln(16)
+    pdf.image(str(SIG3), x=pdf.l_margin, y=pdf.get_y() + 1, w=46)
+    pdf.ln(17)
     pdf.set_font(FAMILY, "B", 10.5)
     pdf.cell(body_w, 5.5, EMPLOYER_SIGNER, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_font(FAMILY, "", 10.5)
